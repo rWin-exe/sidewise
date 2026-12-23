@@ -1,4 +1,7 @@
 //! A text file in memory: loading, safe saving, editing and undo.
+use super::diff::hash_text;
+use super::runs::{match_runs, Effort};
+use std::io::Read;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::time::{Instant, SystemTime};
@@ -170,6 +173,9 @@ type Stamp = (Option<SystemTime>, u64);
 
 pub struct Doc {
     pub path: Option<PathBuf>,
+    /// Where a text came from that can be read only once, such as the output of
+    /// another program. There is no file behind it to watch or to save.
+    pub source: Option<PathBuf>,
     pub lines: Vec<String>,
     ends: Vec<Eol>,
     eol: Eol,
@@ -181,6 +187,8 @@ pub struct Doc {
     saved_rev: u64,
     next_rev: u64,
     stamp: Option<Stamp>,
+    /// The state of the file that was found to be another one.
+    other: Option<Stamp>,
     undo: Vec<(Edit, u64)>,
     redo: Vec<(Edit, u64)>,
     /// What changed since somebody last asked, in order.
@@ -263,6 +271,7 @@ impl Doc {
         ends.push(eol);
         Doc {
             path,
+            source: None,
             lines,
             ends,
             eol,
@@ -272,6 +281,7 @@ impl Doc {
             saved_rev: 0,
             next_rev: 1,
             stamp: None,
+            other: None,
             undo: vec![],
             redo: vec![],
             changes: vec![],
@@ -290,7 +300,12 @@ impl Doc {
         if meta.len() > MAX_FILE {
             return Err(format!("{show} is too large to open ({}).", size_text(meta.len())));
         }
-        let bytes = std::fs::read(path).map_err(|e| format!("Can't open {show}: {e}"))?;
+        // Not everything tells its size beforehand, and some things never end.
+        let mut bytes = Vec::with_capacity(meta.len() as usize + 1);
+        let read = std::fs::File::open(path).and_then(|f| f.take(MAX_FILE + 1).read_to_end(&mut bytes));
+        if read.map_err(|e| format!("Can't open {show}: {e}"))? as u64 > MAX_FILE {
+            return Err(format!("{show} is too large to open."));
+        }
         let mut d = match decode(&bytes) {
             Some((text, enc)) => Doc::from_text(&text, enc, Some(path.to_path_buf())),
             None if meta.len() > MAX_BINARY => {
@@ -303,6 +318,9 @@ impl Doc {
             }
         };
         d.stamp = Some((meta.modified().ok(), meta.len()));
+        if !meta.is_file() {
+            d.source = d.path.take();
+        }
         Ok(d)
     }
 
@@ -381,12 +399,15 @@ impl Doc {
         match stamp_of(p) {
             None => Disk::Gone,
             Some(now) if now == was => Disk::Same,
+            Some(now) if self.other == Some(now) => Disk::Changed,
             Some(now) => {
                 let same = now.1 == was.1 && !self.dirty() && Doc::load(p).is_ok_and(|d| d.lines == self.lines && d.ends == self.ends && d.enc == self.enc);
                 if same {
                     self.stamp = Some(now);
                     Disk::Same
                 } else {
+                    // Reading it once is enough to know.
+                    self.other = Some(now);
                     Disk::Changed
                 }
             }
@@ -471,11 +492,26 @@ impl Doc {
 
     /// Replaces whole lines (used when a change is copied across).
     pub fn replace_lines(&mut self, r: Range<usize>, new: Vec<String>) {
-        // Lines that stay in number keep the ends they had.
-        let kept = |k: usize| if r.len() == new.len() { self.ends[r.start + k] } else { self.eol };
-        let ends = (0..new.len()).map(kept).collect();
+        let ends = self.ends_for(&r, &new);
         let at = Pos { line: r.start, col: 0 };
         self.splice(r, new, ends, (at, at), false);
+    }
+
+    /// The ends of lines that take the place of others. In a file with different
+    /// line ends every line that stays keeps its own.
+    fn ends_for(&self, r: &Range<usize>, new: &[String]) -> Vec<Eol> {
+        if r.len() == new.len() {
+            return self.ends[r.clone()].to_vec();
+        }
+        let mut ends = vec![self.eol; new.len()];
+        if self.mixed_ends() {
+            let sums = |l: &[String]| l.iter().map(|l| hash_text(l)).collect::<Vec<u64>>();
+            let (a, b) = (sums(&self.lines[r.clone()]), sums(new));
+            for (i, j, n) in match_runs(&a, &b, &vec![true; a.len()], &mut Effort::default()) {
+                ends[j..j + n].copy_from_slice(&self.ends[r.start + i..r.start + i + n]);
+            }
+        }
+        ends
     }
 
     /// Gives every line the same end; can be undone like any other change.
@@ -680,6 +716,28 @@ mod tests {
         assert!(d.dirty());
         d.undo();
         assert!(!d.dirty() && d.enc == Enc::Utf8);
+    }
+
+    #[test]
+    fn different_line_ends_survive_a_merge() {
+        let mut d = Doc::from_text("a\r\nb\nc\r\nd\n", Enc::Utf8, None);
+        d.replace_lines(0..5, ["a", "b", "new", "c", "d", ""].map(String::from).to_vec());
+        assert_eq!(d.text(), "a\r\nb\nnew\nc\r\nd\n");
+    }
+
+    /// The output of another program can't be read a second time.
+    #[cfg(unix)]
+    #[test]
+    fn pipes_are_read_once() {
+        let f = folder("pipe").join("p");
+        assert!(std::process::Command::new("mkfifo").arg(&f).status().unwrap().success());
+        let to = f.clone();
+        let writer = std::thread::spawn(move || std::fs::write(to, "one\ntwo"));
+        let mut d = Doc::load(&f).unwrap();
+        writer.join().unwrap().unwrap();
+        assert_eq!((d.text().as_str(), d.path.is_none(), d.source.as_ref()), ("one\ntwo", true, Some(&f)));
+        d.reload().unwrap();
+        assert_eq!((d.text().as_str(), d.disk()), ("one\ntwo", Disk::Same));
     }
 
     #[test]

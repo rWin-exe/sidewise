@@ -48,8 +48,11 @@ pub struct Outcome {
     pub parts: Option<Parts>,
     /// Colors that were missing and had to be found first.
     pub colors: Vec<Option<Highlight>>,
-    pub took: Duration,
+    pub took: Took,
 }
+
+/// How long a comparison took, and for how many lines.
+pub type Took = (Duration, usize);
 
 /// `None` when it was called off.
 pub fn compute(texts: Texts, colors: &[Option<&Highlight>], key: &Key, stop: Option<&AtomicBool>) -> Option<Outcome> {
@@ -108,7 +111,7 @@ pub fn compute(texts: Texts, colors: &[Option<&Highlight>], key: &Key, stop: Opt
         let list = |p: usize| outline(key.langs[p], texts[p], color(p).unwrap_or(&blank));
         list(0).and_then(|a| structure::compare(&a, &list(last)?, texts[0], texts[last]))
     });
-    Some(Outcome { diffs, regions, open, parts, colors: new, took: begun.elapsed() })
+    Some(Outcome { diffs, regions, open, parts, colors: new, took: (begun.elapsed(), lines_in(texts)) })
 }
 
 /// The changes to `origin` that the middle side lacks, now that it is no longer
@@ -144,9 +147,16 @@ pub fn show_open(regions: &mut [Region], open: &[Open]) {
     }
 }
 
+fn lines_in(texts: &[&[String]]) -> usize {
+    texts.iter().map(|t| t.len()).sum()
+}
+
 /// Whether the wait would be too short to notice.
-pub fn at_once(texts: &[&[String]], last: Option<Duration>) -> bool {
-    last.map_or(texts.iter().map(|t| t.len()).sum::<usize>() <= SMALL, |t| t < QUICK)
+pub fn at_once(texts: &[&[String]], last: Option<Took>) -> bool {
+    let lines = lines_in(texts);
+    // A large file may have come after a small one.
+    let quick = |(time, of): Took| time.mul_f64(lines as f64 / of.max(1) as f64) < QUICK;
+    last.map_or(lines <= SMALL, quick)
         && texts.iter().flat_map(|t| t.iter()).take(4 * SMALL).map(|l| l.len()).sum::<usize>() < 4_000_000
 }
 
@@ -319,6 +329,8 @@ mod tests {
         assert_eq!((out.regions.len(), out.colors[0].as_ref().unwrap().spans.len()), (1, 30_000));
         let stop = AtomicBool::new(true);
         assert!(compute(Texts { sides: &[&a, &b], origin: None }, &[None, None], &key(2), Some(&stop)).is_none());
-        assert!(!at_once(&[&a, &b], None) && at_once(&[&a[..10], &b[..10]], None) && !at_once(&[&a[..10]], Some(PAUSE)));
+        assert!(!at_once(&[&a, &b], None) && at_once(&[&a[..10], &b[..10]], None) && !at_once(&[&a[..10]], Some((PAUSE, 10))));
+        let quick = Some((Duration::from_micros(500), 20));
+        assert!(at_once(&[&a[..10], &b[..10]], quick) && !at_once(&[&a, &b], quick));
     }
 }

@@ -28,7 +28,6 @@ pub struct Report<'a> {
     pub rules: &'a Rules,
     /// Changed, new and missing, as `#rrggbbaa`.
     pub colors: [String; 3],
-    pub whole: bool,
 }
 
 /// A page with the texts side by side that opens in any browser and prints well.
@@ -77,7 +76,7 @@ pub fn html(r: &Report) -> String {
         let start = if last { r.sides[0].lines.len() } else { shown[g].r[0].start };
         let equal = start - pos[0];
         let (head, tail) = (if g == 0 { 0 } else { AROUND }, if last { 0 } else { AROUND });
-        if r.whole || equal <= head + tail + 1 {
+        if equal <= head + tail + 1 {
             (0..equal).for_each(|k| same(&mut s, pos, k));
         } else {
             (0..head).for_each(|k| same(&mut s, pos, k));
@@ -219,12 +218,10 @@ mod tests {
             diffs: std::slice::from_ref(&d),
             rules: &Rules::default(),
             colors: ["#00f", "#0f0", "#f00"].map(String::from),
-            whole: false,
         };
         let s = html(&r);
         assert!(s.contains("a &amp; b – c") && s.contains("2 differences") && s.contains("&lt;t<b>w</b>o&gt;") && s.contains("4 equal lines"));
         assert!(!s.contains("<two>"));
-        assert!(!html(&Report { whole: true, ..r }).contains("equal lines"));
     }
 
     #[test]

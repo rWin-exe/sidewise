@@ -241,7 +241,8 @@ impl App {
     pub fn open(&mut self, paths: &[PathBuf]) {
         let dirs = paths.iter().filter(|p| p.is_dir()).count();
         // Git names this one for a file that doesn't exist on a side.
-        let some = |p: &PathBuf| Some(p.clone()).filter(|p| p != Path::new("/dev/null"));
+        let nothing = |p: &Path| p == Path::new("/dev/null") || (cfg!(windows) && p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("nul")));
+        let some = |p: &PathBuf| Some(p.clone()).filter(|p| !nothing(p));
         let what = match paths {
             [] => return,
             [one] if session::is_one(one) => return self.open_session(one),

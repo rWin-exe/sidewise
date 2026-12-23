@@ -225,3 +225,27 @@ fn merges_are_those_of_git() {
     }
     assert!(same > 60 && careful > 20, "{same} {careful}");
 }
+
+/// The comparison of a large text takes a while, and a report may come first.
+#[test]
+fn a_report_is_right_at_any_time() {
+    let long: String = (0..9000).map(|i| format!("line {i}\n")).collect();
+    let mut v = FileView::new([&long, &long.replace("line 50\n", "x\n")].map(|t| Doc::from_text(t, Enc::Utf8, None)).into());
+    let st = Settings::default();
+    v.refresh(&Context::default(), &st);
+    assert!(!v.exact());
+    let early = v.report(&st);
+    assert!(early.contains("1 difference<") && early.contains("line 48") && !early.contains("line 60<"));
+    settle(&mut v, &st);
+    assert!(v.report(&st) == early);
+}
+
+#[test]
+fn a_large_file_after_a_small_one_goes_to_the_background() {
+    let mut v = view(&["a", "b"]);
+    let long: String = (0..100_000).map(|i| format!("{i}\n")).collect();
+    v.put(0, Doc::from_text(&long, Enc::Utf8, None));
+    v.put(1, Doc::from_text(&long.replace('7', "x"), Enc::Utf8, None));
+    v.refresh(&Context::default(), &Settings::default());
+    assert!(v.job.is_some());
+}

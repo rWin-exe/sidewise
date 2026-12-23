@@ -193,6 +193,12 @@ fn typing_and_saving() {
     d.go("key Ctrl+N; click text 0; type hello; key Ctrl+S");
     assert_eq!((read(&new).as_str(), d.view().panes[0].name().as_str()), ("hello", "fresh.txt"));
     assert_eq!(ASKED.with(|a| a.borrow().last().unwrap().title), "Save as");
+    // Both sides are new: one question after the other.
+    let (one, two) = (f[0].with_file_name("new one.txt"), f[0].with_file_name("new two.txt"));
+    d.next_answer(Some(&one));
+    d.next_answer(Some(&two));
+    d.go("key Ctrl+N; click text 0; type first; click text 1; type second; key Ctrl+Shift+S");
+    assert_eq!((read(&one).as_str(), read(&two).as_str(), d.view().dirty()), ("first", "second", false));
 }
 
 #[test]

@@ -57,9 +57,10 @@ impl Pane {
     fn new(doc: Doc) -> Pane {
         let path_text = doc.path.as_ref().map_or(String::new(), |p| p.display().to_string());
         let lang = if doc.binary { Lang::default() } else { Lang::guess(doc.path.as_deref(), &doc.lines[0]) };
+        let title = doc.source.as_ref().map(|s| s.display().to_string());
         Pane {
             doc,
-            title: None,
+            title,
             lang,
             colors: None,
             caret: Pos::default(),
@@ -212,7 +213,7 @@ pub struct FileView {
     parts: Option<Parts>,
     seen: Option<Key>,
     load: u64,
-    took: Option<Duration>,
+    took: Option<compare::Took>,
     job: Option<Job>,
     edited: Option<Instant>,
     /// Marks inside lines, found when a line is shown for the first time.
@@ -246,6 +247,8 @@ pub struct FileView {
     ask: Option<Ask>,
     /// The person backed out of saving.
     pub refused: bool,
+    /// All changed sides are being saved, one question after the other.
+    saving_all: bool,
     hidden: HashSet<&'static str>,
     pub wants: Option<(Pick, Purpose)>,
     pub message: Option<Note>,
@@ -256,6 +259,8 @@ pub struct FileView {
     keep_old: bool,
     /// The same file is open on two sides.
     twice: bool,
+    /// All sides hold the same lines, whatever the rules leave out.
+    equal: bool,
     /// When the cursor last moved, so that it starts to blink from there.
     moved: Instant,
     /// Letters an input method hasn't finished yet.
@@ -320,6 +325,7 @@ impl FileView {
             goto: None,
             ask: None,
             refused: false,
+            saving_all: false,
             hidden: HashSet::new(),
             wants: None,
             message: None,
@@ -329,6 +335,7 @@ impl FileView {
             checked: Instant::now(),
             keep_old: false,
             twice: false,
+            equal: false,
             moved: Instant::now(),
             half_typed: String::new(),
             lines_only: false,
@@ -568,17 +575,19 @@ impl FileView {
     /// The answer to what this view wanted to know.
     pub fn picked(&mut self, what: Purpose, path: Option<PathBuf>, st: &Settings) {
         let Some(path) = path else {
-            self.refused |= matches!(what, Purpose::Save(_));
+            if matches!(what, Purpose::Save(_)) {
+                self.answered(Saved::No);
+            }
             return;
         };
         match what {
             Purpose::Open(p) => self.load(p, &path),
             Purpose::Save(p) => {
                 let saved = self.write(p, &path);
-                self.refused |= saved != Saved::Yes;
+                self.answered(saved);
             }
             Purpose::Report | Purpose::Patch => {
-                let text = if what == Purpose::Report { self.report(st, false) } else { self.patch() };
+                let text = if what == Purpose::Report { self.report(st) } else { self.patch() };
                 let done = crate::disk::write(&path, text.as_bytes(), false);
                 self.message = Some(note::of(done.map(|_| format!("Saved {}.", path.display())).map_err(|e| format!("Can't save {}: {e}", path.display()))));
             }
@@ -646,11 +655,17 @@ impl FileView {
         self.panes.iter().position(|p| p.doc.dirty()).or(aside.into_iter().any(|p| p.doc.dirty()).then_some(1))
     }
 
+    /// Saves every changed side. When one of them needs an answer first, it goes
+    /// on from there.
     fn save_all(&mut self) {
-        for p in 0..self.panes.len() {
-            if self.panes[p].doc.dirty() && self.save(p, false, false) == Saved::Waiting {
-                break;
-            }
+        self.saving_all = (0..self.panes.len()).any(|p| self.panes[p].doc.dirty() && self.save(p, false, false) == Saved::Waiting);
+    }
+
+    /// A question about saving a side was answered.
+    fn answered(&mut self, saved: Saved) {
+        self.refused |= saved != Saved::Yes;
+        if std::mem::take(&mut self.saving_all) && saved == Saved::Yes {
+            self.save_all();
         }
     }
 
@@ -718,15 +733,9 @@ impl FileView {
     /// Brings colors, differences and rows up to date with the texts.
     fn refresh(&mut self, ctx: &Context, st: &Settings) {
         self.catch_up();
-        let key = Key {
-            revs: self.panes.iter().map(|p| p.doc.rev).collect(),
-            langs: self.panes.iter().map(|p| p.lang).collect(),
-            rules: st.rules.clone(),
-            outline: self.outline,
-            load: self.load,
-        };
+        let key = self.basis(st);
         if self.seen.as_ref() != Some(&key) {
-            self.compare(ctx, key);
+            self.compare(ctx, st, key);
         } else {
             self.job = None;
         }
@@ -774,13 +783,29 @@ impl FileView {
         }
     }
 
-    fn compare(&mut self, ctx: &Context, key: Key) {
+    /// Everything the result of a comparison depends on, as it is now.
+    fn basis(&self, st: &Settings) -> Key {
+        Key {
+            revs: self.panes.iter().map(|p| p.doc.rev).collect(),
+            langs: self.panes.iter().map(|p| p.lang).collect(),
+            rules: st.rules.clone(),
+            outline: self.outline,
+            load: self.load,
+        }
+    }
+
+    /// Compares the texts as they are now, however long it takes.
+    fn compare_now(&self, st: &Settings) -> Option<compare::Outcome> {
         let texts: Vec<&[String]> = self.panes.iter().map(|p| &p.doc.lines[..]).collect();
-        let origin = self.panes[1].origin.clone().filter(|_| self.three());
+        let colors: Vec<Option<&Highlight>> = self.panes.iter().map(|p| p.colors.as_ref()).collect();
+        let origin = self.panes[1].origin.as_ref().filter(|_| self.three());
+        compare::compute(Texts { sides: &texts, origin: origin.map(|o| &o[..]) }, &colors, &self.basis(st), None)
+    }
+
+    fn compare(&mut self, ctx: &Context, st: &Settings, key: Key) {
+        let texts: Vec<&[String]> = self.panes.iter().map(|p| &p.doc.lines[..]).collect();
         if compare::at_once(&texts, self.took) {
-            let colors: Vec<Option<&Highlight>> = self.panes.iter().map(|p| p.colors.as_ref()).collect();
-            let texts = Texts { sides: &texts, origin: origin.as_ref().map(|o| &o[..]) };
-            if let Some(out) = compare::compute(texts, &colors, &key, None) {
+            if let Some(out) = self.compare_now(st) {
                 self.accept(key, out);
             }
             return;
@@ -804,6 +829,7 @@ impl FileView {
         }
         let owned = texts.iter().map(|t| t.to_vec()).collect();
         let colors = self.panes.iter().map(|p| p.colors.clone()).collect();
+        let origin = self.panes[1].origin.clone().filter(|_| self.three());
         self.job = Some(Job::start(owned, origin, colors, key, ctx.clone()));
         if !self.compared() && self.regions.is_empty() {
             self.regions = compare::unknown(&self.panes.iter().map(|p| &p.doc.lines[..]).collect::<Vec<_>>());
@@ -830,6 +856,7 @@ impl FileView {
         }
         self.parts = out.parts;
         self.took = Some(out.took);
+        self.equal = self.live().next().is_none() && self.panes.windows(2).all(|w| w[0].doc.lines == w[1].doc.lines);
         self.seen = Some(key);
         self.job = None;
         self.turn += 1;
@@ -1101,8 +1128,14 @@ impl FileView {
     }
 
     fn sides(&self) -> Vec<Side<'_>> {
+        self.sides_with(&[])
+    }
+
+    /// All sides, with colors from elsewhere where they have none of their own.
+    fn sides_with<'a>(&'a self, more: &'a [Option<Highlight>]) -> Vec<Side<'a>> {
         const NONE: &[Vec<crate::text::syntax::Span>] = &[];
-        self.panes.iter().map(|p| Side { lines: &p.doc.lines, spans: p.colors.as_ref().map_or(NONE, |c| &c.spans) }).collect()
+        let colors = |p: usize| self.panes[p].colors.as_ref().or(more.get(p)?.as_ref());
+        self.panes.iter().enumerate().map(|(p, pane)| Side { lines: &pane.doc.lines, spans: colors(p).map_or(NONE, |c| &c.spans) }).collect()
     }
 
     /// The parts of a line that differ from its neighbours.
@@ -1127,15 +1160,18 @@ impl FileView {
         out
     }
 
-    fn report(&self, st: &Settings, whole: bool) -> String {
+    fn report(&self, st: &Settings) -> String {
+        // While a large text is still being compared, the differences on screen
+        // are not those of the text. A report has to be right, so it waits.
+        let fresh = if self.exact() { None } else { self.compare_now(st) };
+        let (regions, diffs, colors) = fresh.as_ref().map_or((&self.regions, &self.diffs, &[][..]), |f| (&f.regions, &f.diffs, &f.colors[..]));
         export::html(&export::Report {
             names: self.panes.iter().map(|p| p.doc.path.as_ref().map_or(p.name(), |f| f.display().to_string())).collect(),
-            sides: self.sides(),
-            regions: if self.exact() { &self.regions } else { &[] },
-            diffs: &self.diffs,
+            sides: self.sides_with(colors),
+            regions,
+            diffs,
             rules: &st.rules,
             colors: crate::theme::web(&st.colors),
-            whole,
         })
     }
 
@@ -1146,7 +1182,7 @@ impl FileView {
     }
 
     fn print(&mut self, st: &Settings) {
-        match crate::disk::page(&self.report(st, false)) {
+        match crate::disk::page(&self.report(st)) {
             Ok(file) => {
                 self.events.push(Event::Page(file));
                 self.message = Some("The comparison opens in your browser. Print it from there.".into());

@@ -85,8 +85,9 @@ impl FileView {
         self.look();
         let (a, b) = self.panes[self.focus].picked();
         if let (Some(re), true) = (self.find.shown().cloned(), self.find.hits.contains(&(a, b))) {
-            let found = self.panes[self.focus].doc.slice(a, b);
-            let new = search::replacement(&re, &self.find.query, &found, &self.find.with);
+            let line = &self.panes[self.focus].doc.lines[a.line];
+            let at = line.char_indices().nth(a.col).map_or(line.len(), |c| c.0);
+            let new = search::replacement(&re, &self.find.query, line, at, &self.find.with);
             self.type_in(self.focus, &new, false);
         }
         self.find_step(true);
@@ -373,7 +374,6 @@ impl FileView {
         let binary = self.panes.iter().any(|p| p.doc.binary);
         let (a, b) = (&self.panes[0].doc, &self.panes[self.panes.len() - 1].doc);
         let none = self.live().next().is_none();
-        let equal = self.panes.windows(2).all(|w| w[0].doc.lines == w[1].doc.lines);
         let mut say: Vec<(&'static str, bool, String)> = vec![];
         if self.twice {
             say.push(("twice", true, "The same file is open on two sides.".into()));
@@ -383,7 +383,7 @@ impl FileView {
         }
         if empty || self.twice || !none {
             // Nothing to say about equality.
-        } else if !equal {
+        } else if !self.equal {
             say.push(("ignored", false, "The files differ only in ways the options leave out.".into()));
         } else if a.enc != b.enc || a.eol_name() != b.eol_name() {
             let what = |d: &Doc| format!("{}, {}", d.enc.name(), d.eol_name());
@@ -438,7 +438,8 @@ impl FileView {
                 });
                 if let Some(n) = answer {
                     self.ask = None;
-                    self.refused |= n == 0 || self.save(p, false, true) != Saved::Yes;
+                    let saved = if n == 0 { Saved::No } else { self.save(p, false, true) };
+                    self.answered(saved);
                 }
             }
             Some(Ask::Reload) => {
