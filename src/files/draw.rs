@@ -1,12 +1,13 @@
 //! Draws the texts, the bands between them and the overview on the right.
 use super::line::Metrics;
+use super::rows::Row;
 use super::*;
 use crate::command::keys_of;
 use crate::icons::{self, Icon};
 use crate::text::search;
 use crate::theme::{self, brighter, solid, tint, Palette};
-use crate::widgets::{self, spots, Tool};
-use eframe::egui::{pos2, vec2, Align2, Button, Color32, CursorIcon, FontId, Key, Mesh, Pos2, Rect, Response, Sense, Shape, Stroke, TextEdit, Ui, UiBuilder, Vec2};
+use crate::widgets::{self, spots, Tool, Typed};
+use eframe::egui::{pos2, vec2, Align2, Color32, CursorIcon, FontId, Mesh, Pos2, Rect, Response, Sense, Shape, Stroke, Ui, UiBuilder, Vec2};
 
 const HEAD: f32 = 36.0;
 const GAP: f32 = 54.0;
@@ -37,10 +38,6 @@ fn arrow(layout: Layout, from: usize, to: usize) -> Icon {
 impl FileView {
     pub fn text_id(&self, p: usize) -> egui::Id {
         self.id.with(("text", p))
-    }
-
-    pub fn path_id(&self, p: usize) -> egui::Id {
-        self.id.with(("path", p))
     }
 
     fn areas(&self, body: Rect) -> Areas {
@@ -117,7 +114,7 @@ impl FileView {
         found.into_iter().filter(|i| self.counts(*i)).collect()
     }
 
-    pub fn ui(&mut self, ui: &mut Ui, st: &mut Settings) {
+    pub(super) fn draw(&mut self, ui: &mut Ui, st: &mut Settings) {
         let had = ui.memory(|m| m.focused());
         self.keep_old = st.keep_old;
         self.watch(ui.ctx(), st);
@@ -375,32 +372,19 @@ impl FileView {
                 let pane = &mut self.panes[p];
                 let free = if widgets::can_drop() { "Drop a file here, open one, or just type below" } else { "Open a file, or just type below" };
                 let hint = pane.title.clone().unwrap_or(free.into());
-                let field = TextEdit::singleline(&mut pane.path_text).id(id).hint_text(hint.clone()).desired_width(f32::INFINITY);
-                // While nobody types, the end of a long path matters more.
-                let editing = ui.memory(|m| m.has_focus(id));
-                let field = if editing {
-                    ui.add(field.frame(true).vertical_align(egui::Align::Center))
-                } else {
-                    let font = egui::TextStyle::Body.resolve(ui.style());
-                    let mut short = widgets::fit_path(ui, &pane.path_text, &font, ui.available_width() - 12.0);
-                    let r = ui.add(TextEdit::singleline(&mut short).id(id).hint_text(hint).desired_width(f32::INFINITY).vertical_align(egui::Align::Center));
-                    if r.gained_focus() {
-                        ui.ctx().request_repaint();
-                    }
-                    r
-                };
+                let (field, typed) = widgets::path_field(ui, id, &mut pane.path_text, &hint);
                 spots::note(format_args!("path {p}"), field.rect);
-                if field.lost_focus() {
-                    let (enter, text) = (ui.input(|i| i.key_pressed(Key::Enter)), pane.path_text.trim().to_string());
-                    if enter && !text.is_empty() {
-                        self.load(p, Path::new(&text));
+                match typed {
+                    Some(Typed::Path(path)) => {
+                        self.load(p, &path);
                         self.grab_focus = true;
-                    } else {
-                        pane.path_text = pane.doc.path.as_ref().map_or(String::new(), |p| p.display().to_string());
                     }
-                } else if !editing && !field.has_focus() {
-                    if let Some(about) = field.hovered().then(|| self.panes[p].about()).flatten() {
-                        field.on_hover_text(about);
+                    Some(Typed::Left) => pane.path_text = pane.doc.path.as_ref().map_or(String::new(), |p| p.display().to_string()),
+                    None if field.has_focus() => {}
+                    None => {
+                        if let Some(about) = field.hovered().then(|| pane.about()).flatten() {
+                            field.on_hover_text(about);
+                        }
                     }
                 }
             });
@@ -423,12 +407,8 @@ impl FileView {
         let mut out = None;
         ui.set_min_width(220.0);
         let mut item = |ui: &mut Ui, text: &str, c: Cmd| {
-            let keys = keys_of(ui.ctx(), c).unwrap_or_default();
-            let r = ui.add_enabled(self.can(c), Button::new(text).shortcut_text(keys));
-            spots::note(text, r.rect);
-            if r.clicked() {
+            if widgets::item(ui, self.can(c), text, c) {
                 out = Some(c);
-                ui.close_menu();
             }
         };
         let three = self.three();
@@ -499,7 +479,7 @@ impl FileView {
         let small = FontId::monospace(m.font.size * 0.88);
         let spans = pane.colors.as_ref().map_or(&[][..], |c| &c.spans);
         let find = self.find.shown().filter(|_| self.focus == p);
-        let (sel_a, sel_b) = pane.picked();
+        let (sel_a, sel_b) = pane.selection();
         let select = if focused || self.find.open { pal.select } else { pal.select.gamma_multiply(0.6) };
         let last = ((top + self.h).ceil() as usize + 1).min(self.rows.rows[p].len());
         // Cutting a long line into rows is slow, so all rows of it share the work.

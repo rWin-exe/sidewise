@@ -1,11 +1,13 @@
 //! Buttons, dialogs and notices shared by the whole program.
+use crate::command::{keys_of, Cmd};
 use crate::icons::{self, Icon};
 #[cfg(not(any(windows, target_os = "macos")))]
 use crate::note::{self, Note};
+use crate::paths;
 use crate::theme;
 use eframe::egui::{
-    self, pos2, vec2, Align2, Area, Color32, Context, Frame, Id, Key, Margin, Modifiers, Order, PopupCloseBehavior, Rect, Response, RichText, Rounding,
-    Sense, Stroke, Ui, UiBuilder, WidgetInfo, WidgetType,
+    self, pos2, vec2, Align, Align2, Area, Button, Color32, Context, Frame, Id, Key, Margin, Modifiers, Order, PopupCloseBehavior, Rect, Response, RichText,
+    Rounding, Sense, Stroke, TextEdit, TextWrapMode, Ui, UiBuilder, WidgetInfo, WidgetType,
 };
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -104,6 +106,17 @@ pub fn menu<R>(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui) -> R) -> Resp
         add(ui);
     };
     ui.menu_button(title, show).response
+}
+
+/// An entry of a menu with its keys. The menu closes when it is chosen.
+pub fn item(ui: &mut Ui, enabled: bool, text: &str, cmd: Cmd) -> bool {
+    let keys = keys_of(ui.ctx(), cmd).unwrap_or_default();
+    let r = ui.add_enabled(enabled, Button::new(text).shortcut_text(keys).wrap_mode(TextWrapMode::Extend));
+    spots::note(text, r.rect);
+    if r.clicked() {
+        ui.close_menu();
+    }
+    r.clicked()
 }
 
 /// Whether a menu or a list was open in the last frame. It gets Escape first.
@@ -258,6 +271,36 @@ pub fn fit_path(ui: &Ui, path: &str, font: &egui::FontId, width: f32) -> String 
         }
     }
     cut(lo)
+}
+
+/// What somebody did in the field with a path.
+pub enum Typed {
+    Path(PathBuf),
+    /// Went somewhere else. What the field says counts for nothing.
+    Left,
+}
+
+/// A field that shows a path and takes another one with Enter. While nobody types,
+/// the middle of a long path is left out, because its end matters most.
+pub fn path_field(ui: &mut Ui, id: Id, text: &mut String, hint: &str) -> (Response, Option<Typed>) {
+    let field = |t| TextEdit::singleline(t).id(id).hint_text(hint).desired_width(f32::INFINITY).vertical_align(Align::Center);
+    if !ui.memory(|m| m.has_focus(id)) {
+        let font = egui::TextStyle::Body.resolve(ui.style());
+        let mut short = fit_path(ui, text, &font, ui.available_width() - 12.0);
+        let r = ui.add(field(&mut short));
+        if r.gained_focus() {
+            ui.ctx().request_repaint();
+        }
+        // The cursor left the field between two frames.
+        let left = r.lost_focus().then_some(Typed::Left);
+        return (r, left);
+    }
+    let r = ui.add(field(text));
+    let done = r.lost_focus().then(|| match ui.input(|i| i.key_pressed(Key::Enter)) && !text.trim().is_empty() {
+        true => Typed::Path(paths::typed(text)),
+        false => Typed::Left,
+    });
+    (r, done)
 }
 
 /// A small button next to a path that lists those used there before.

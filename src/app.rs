@@ -7,8 +7,8 @@ mod start;
 mod windows;
 
 use crate::command::Cmd;
-use crate::files::{self, FileView, Saved};
-use crate::folders::{self, FolderView};
+use crate::files::{FileView, Saved};
+use crate::folders::FolderView;
 use crate::icons::{self, Icon};
 use crate::note::{self, Note};
 use crate::picker::{self, Pick, Picking, Want};
@@ -16,9 +16,10 @@ use crate::session::{self, Session, What};
 use crate::settings::{Kept, Layout, Place, Settings};
 use crate::text::doc::Doc;
 use crate::theme;
+use crate::view::{Comparison, Event, News, Purpose};
 use crate::widgets::{self, spots, Tool};
 use eframe::egui::{
-    self, pos2, vec2, Align, Align2, Button, Color32, Context, Event, Frame, Id, Key, Margin, Pos2, Rect, RichText, ScrollArea, Sense, Stroke, TextEdit,
+    self, pos2, vec2, Align, Align2, Button, Color32, Context, Event as Input, Frame, Id, Key, Margin, Pos2, Rect, RichText, ScrollArea, Sense, Stroke, TextEdit,
     TopBottomPanel, Ui, ViewportCommand,
 };
 use std::path::{Path, PathBuf};
@@ -29,79 +30,30 @@ enum View {
     Folders(Box<FolderView>),
 }
 
-impl View {
-    fn id(&self) -> Id {
+/// Most of the time it doesn't matter what is compared.
+impl std::ops::Deref for View {
+    type Target = dyn Comparison;
+
+    fn deref(&self) -> &Self::Target {
         match self {
-            View::Files(v) => v.id,
-            View::Folders(v) => v.id,
+            View::Files(v) => &**v,
+            View::Folders(v) => &**v,
         }
     }
+}
 
-    /// The part of the window that takes the keys.
-    fn keys_id(&self) -> Id {
+impl std::ops::DerefMut for View {
+    fn deref_mut(&mut self) -> &mut Self::Target {
         match self {
-            View::Files(v) => v.text_id(v.focus),
-            View::Folders(v) => v.list_id(),
+            View::Files(v) => &mut **v,
+            View::Folders(v) => &mut **v,
         }
-    }
-
-    fn title(&self) -> String {
-        match self {
-            View::Files(v) => v.title(),
-            View::Folders(v) => v.title(),
-        }
-    }
-
-    fn icon(&self) -> Icon {
-        match self {
-            View::Files(v) if v.three() => Icon::Three,
-            View::Files(_) => Icon::Files,
-            View::Folders(_) => Icon::Folders,
-        }
-    }
-
-    fn what(&self) -> What {
-        match self {
-            View::Files(v) => What::Files(v.paths()),
-            View::Folders(v) => What::Folders(v.paths()),
-        }
-    }
-
-    /// Whether a dialog of this comparison is open.
-    fn asking(&self) -> bool {
-        match self {
-            View::Files(v) => v.asking(),
-            View::Folders(v) => v.asking(),
-        }
-    }
-
-    fn can(&self, cmd: Cmd) -> bool {
-        match self {
-            View::Files(v) => v.can(cmd),
-            View::Folders(v) => v.can(cmd),
-        }
-    }
-
-    fn unsaved(&self) -> bool {
-        matches!(self, View::Files(v) if v.unsaved())
-    }
-
-    /// Whether files are being copied or moved.
-    fn working(&self) -> bool {
-        matches!(self, View::Folders(v) if v.working())
-    }
-
-    /// An empty comparison that nobody would miss.
-    fn blank(&self) -> bool {
-        let named = matches!(self, View::Files(v) if v.dirty() || v.panes.iter().any(|p| p.title.is_some()));
-        !named && self.what().paths().iter().all(Option::is_none)
     }
 }
 
 /// Who gets the answer of a file dialog.
 enum For {
-    Files(Id, files::Purpose),
-    Folders(Id, folders::Purpose),
+    Tab(Id, Purpose),
     OpenSession,
     SaveSession(What),
 }
@@ -182,16 +134,9 @@ impl App {
         self.tabs.get_mut(self.cur).filter(|_| !self.home)
     }
 
-    fn tab(&mut self, id: Id) -> Option<&mut View> {
-        self.tabs.iter_mut().find(|t| t.id() == id)
-    }
-
     fn show(&mut self, i: usize) {
         (self.cur, self.home) = (i, false);
-        match &mut self.tabs[i] {
-            View::Files(v) => v.take_keys(),
-            View::Folders(v) => v.take_keys(),
-        }
+        self.tabs[i].take_keys();
     }
 
     fn add(&mut self, mut v: View) {
@@ -199,7 +144,7 @@ impl App {
             v.collapse = self.st.collapse_on_open;
             v.layout = if v.three() { self.st.three } else { self.st.two };
         }
-        if self.front().is_some_and(View::blank) {
+        if self.front().is_some_and(|v| v.blank()) {
             self.tabs[self.cur] = v;
         } else {
             self.tabs.push(v);
@@ -353,7 +298,7 @@ impl App {
                 let others = self.tabs.iter().enumerate().filter(|t| t.0 != self.cur).map(|t| t.1.id()).collect();
                 self.leave(others, false, ctx);
             }
-            Cmd::Quit => self.leave(self.tabs.iter().map(View::id).collect(), true, ctx),
+            Cmd::Quit => self.leave(self.tabs.iter().map(|t| t.id()).collect(), true, ctx),
             Cmd::Options => self.options = Some(options::Pages::new(&self.st)),
             Cmd::Keys | Cmd::About => self.help = Some(windows::Help { keys: cmd == Cmd::Keys, filter: String::new() }),
             Cmd::NextTab => self.show(if self.home { 0 } else { (self.cur + 1) % n }),
@@ -370,18 +315,15 @@ impl App {
                 }
             }
             Cmd::ActivatePath(p) => {
-                let id = match self.front() {
-                    Some(View::Files(v)) => v.path_id(p),
-                    Some(View::Folders(v)) => v.path_id(p),
-                    None => return,
-                };
-                ctx.memory_mut(|m| m.request_focus(id));
+                if let Some(id) = self.front().map(|v| v.path_id(p)) {
+                    ctx.memory_mut(|m| m.request_focus(id));
+                }
             }
-            _ => match self.tabs.get_mut(self.cur) {
-                Some(View::Files(v)) => v.run(cmd, ctx, &mut self.st),
-                Some(View::Folders(v)) => v.run(cmd, ctx, &self.st),
-                None => {}
-            },
+            _ => {
+                if let Some(v) = self.tabs.get_mut(self.cur) {
+                    v.run(cmd, ctx, &mut self.st);
+                }
+            }
         }
     }
 
@@ -409,14 +351,9 @@ impl App {
 
     fn answer(&mut self, who: For, path: Option<PathBuf>) {
         match who {
-            For::Files(id, why) => {
-                if let Some(View::Files(v)) = self.tabs.iter_mut().find(|t| t.id() == id) {
-                    v.picked(why, path, &self.st);
-                }
-            }
-            For::Folders(id, why) => {
-                if let Some(View::Folders(v)) = self.tab(id) {
-                    v.picked(why, path);
+            For::Tab(id, why) => {
+                if let Some(t) = self.tabs.iter_mut().find(|t| t.id() == id) {
+                    t.picked(why, path, &self.st);
                 }
             }
             For::OpenSession => {
@@ -527,8 +464,7 @@ impl App {
     /// Files were dropped or pasted; `at` tells where, if that is known.
     fn receive(&mut self, paths: &[PathBuf], at: Option<Pos2>) {
         match (paths, self.front_mut()) {
-            ([one], Some(View::Files(v))) if one.is_file() && !session::is_one(one) => v.load(v.side_at(at), one),
-            ([one], Some(View::Folders(v))) if one.is_dir() => v.drop_folder(v.side_at(at), one.clone()),
+            ([one], Some(v)) if one.exists() && v.welcomes(one).is_some() => v.take(one, at),
             _ => self.open(paths),
         }
     }
@@ -537,7 +473,7 @@ impl App {
     /// It shows up right after the drop, so wait a moment for it.
     fn drops(&mut self, ctx: &Context) {
         let (new, at) = ctx.input(|i| {
-            let at = i.events.iter().rev().find_map(|e| if let Event::PointerMoved(p) = e { Some(*p) } else { None });
+            let at = i.events.iter().rev().find_map(|e| if let Input::PointerMoved(p) = e { Some(*p) } else { None });
             (i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect::<Vec<_>>(), at)
         });
         if !new.is_empty() {
@@ -553,68 +489,42 @@ impl App {
         }
     }
 
-    /// Collects what the comparisons have to tell.
+    /// Hears what the comparisons have to tell.
     fn news(&mut self, ctx: &Context) {
-        let (mut say, mut asks, mut letters) = (None, vec![], vec![]);
-        let (mut files, mut folders) = (vec![], vec![]);
-        for t in &mut self.tabs {
-            let id = t.id();
-            match t {
-                View::Files(v) => {
-                    say = v.message.take().or(say);
-                    asks.extend(v.wants.take().map(|(p, why)| (p, For::Files(id, why))));
-                    files.extend(v.events.drain(..).map(|e| (id, e)));
-                    letters.extend(v.new_letters().into_iter().flatten());
-                }
-                View::Folders(v) => {
-                    say = v.message.take().or(say);
-                    asks.extend(v.wants.take().map(|(p, why)| (p, For::Folders(id, why))));
-                    folders.extend(v.events.drain(..).map(|e| (id, e)));
-                    letters.extend(v.new_letters().into_iter().flatten());
-                }
+        let all: Vec<(Id, News)> = self.tabs.iter_mut().map(|t| (t.id(), t.news())).collect();
+        let mut letters = vec![];
+        for (id, news) in all {
+            news.note.into_iter().for_each(|n| self.say(n));
+            letters.extend(news.letters);
+            if let Some((pick, why)) = news.wants {
+                self.ask(pick, For::Tab(id, why), ctx);
+            }
+            for e in news.events {
+                self.happened(id, e, ctx);
             }
         }
-        for n in say.into_iter().chain(note::collect()) {
-            self.say(n);
-        }
+        note::collect().into_iter().for_each(|n| self.say(n));
         if !letters.is_empty() {
             theme::cover(ctx, letters.into_iter());
         }
-        for (pick, who) in asks {
-            self.ask(pick, who, ctx);
-        }
-        for (id, e) in files {
-            match e {
-                files::Event::Opened => {
-                    if let Some(w) = self.tab(id).map(|t| t.what()) {
-                        self.remember(&w);
-                    }
-                }
-                files::Event::Saved(p) => {
-                    for t in &mut self.tabs {
-                        if let View::Folders(v) = t {
-                            v.saved(&p, ctx, &self.st);
-                        }
-                    }
-                }
-                files::Event::Finished => self.close(id, ctx),
-                files::Event::NewTab(v) => self.add(View::Files(v)),
-                files::Event::Page(p) => {
-                    if let Err(e) = widgets::open_outside(&p) {
-                        self.say(Note::warn(e));
-                    }
+    }
+
+    /// Something happened in a comparison that concerns the others.
+    fn happened(&mut self, id: Id, event: Event, ctx: &Context) {
+        match event {
+            Event::Opened => {
+                if let Some(what) = self.tabs.iter().find(|t| t.id() == id).map(|t| t.what()) {
+                    self.remember(&what);
                 }
             }
-        }
-        for (id, e) in folders {
-            match e {
-                folders::Event::Opened => {
-                    if let Some(w) = self.tab(id).map(|t| t.what()) {
-                        self.remember(&w);
-                    }
+            Event::Saved(file) => self.tabs.iter_mut().for_each(|t| t.saved(&file, ctx, &self.st)),
+            Event::Finished => self.close(id, ctx),
+            Event::Compare(what) => drop(self.compare(what)),
+            Event::Show(v) => self.add(View::Files(v)),
+            Event::Page(page) => {
+                if let Err(e) = widgets::open_outside(&page) {
+                    self.say(Note::warn(e));
                 }
-                folders::Event::Files(p) => drop(self.compare(What::Files(p.to_vec()))),
-                folders::Event::Folders(a, b) => drop(self.compare(What::Folders(vec![Some(a), Some(b)]))),
             }
         }
     }
@@ -637,39 +547,27 @@ impl App {
 
     /// Whether a dialog keeps everything behind it out of reach.
     fn busy(&self) -> bool {
-        self.leaving.is_some() || self.options.is_some() || self.help.is_some() || self.front().is_some_and(View::asking)
+        self.leaving.is_some() || self.options.is_some() || self.help.is_some() || self.front().is_some_and(|v| v.asking())
     }
 
     /// Whether nothing is left to do in the comparison on screen.
     #[cfg(test)]
     fn idle(&self) -> bool {
-        let quiet = match self.front().filter(|_| !self.busy()) {
-            Some(View::Files(v)) => v.idle(),
-            Some(View::Folders(v)) => v.idle(),
-            None => true,
-        };
+        let quiet = self.front().filter(|_| !self.busy()).is_none_or(|v| v.idle());
         quiet && self.asked.is_none() && self.dropped.is_none()
     }
 
     /// What is still going on, for the message of a test that waits in vain.
     #[cfg(test)]
     fn why(&self) -> String {
-        let front = match self.front() {
-            Some(View::Files(v)) => v.why(),
-            _ => String::new(),
-        };
+        let front = self.front().map_or(String::new(), |v| v.why());
         format!("asked {} dropped {} busy {} {front}", self.asked.is_some(), self.dropped.is_some(), self.busy())
     }
 
     #[cfg(test)]
     fn check(&self) {
         assert!(self.tabs.is_empty() || self.cur < self.tabs.len());
-        for t in &self.tabs {
-            match t {
-                View::Files(v) => v.check(),
-                View::Folders(v) => v.check(),
-            }
-        }
+        self.tabs.iter().for_each(|t| t.check());
     }
 
     pub fn frame(&mut self, ctx: &Context) {
@@ -708,17 +606,12 @@ impl App {
                 cmd = cmd.take().or(c);
             });
             TopBottomPanel::bottom("status").frame(Frame::none().fill(p.window).inner_margin(Margin::symmetric(10.0, 4.0))).show(ctx, |ui| {
-                widgets::part(ui, busy, |ui| match self.tabs.get_mut(self.cur) {
-                    Some(View::Files(v)) => v.status_line(ui),
-                    Some(View::Folders(v)) => v.status_line(ui),
-                    None => {}
-                });
+                widgets::part(ui, busy, |ui| self.tabs[self.cur].status_line(ui));
             });
         }
         egui::CentralPanel::default().frame(Frame::none().fill(p.window)).show(ctx, |ui| {
             widgets::part(ui, busy, |ui| match self.tabs.get_mut(self.cur).filter(|_| !self.home) {
-                Some(View::Files(v)) => v.ui(ui, &mut self.st),
-                Some(View::Folders(v)) => v.ui(ui, &mut self.st),
+                Some(v) => v.ui(ui, &mut self.st),
                 None => cmd = cmd.take().or(self.start_page(ui)),
             });
         });

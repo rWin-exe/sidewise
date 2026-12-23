@@ -10,6 +10,7 @@ mod files;
 mod folders;
 mod icons;
 mod note;
+mod paths;
 mod picker;
 #[cfg(any(test, debug_assertions))]
 mod robot;
@@ -18,6 +19,7 @@ mod settings;
 mod shot;
 mod text;
 mod theme;
+mod view;
 mod when;
 mod widgets;
 

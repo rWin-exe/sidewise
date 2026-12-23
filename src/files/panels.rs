@@ -35,7 +35,7 @@ impl Finder {
 impl FileView {
     pub(super) fn open_find(&mut self, replace: bool) {
         let p = &self.panes[self.focus];
-        let (a, b) = p.picked();
+        let (a, b) = p.selection();
         if a < b && a.line == b.line {
             self.find.query.text = p.doc.slice(a, b);
         }
@@ -67,7 +67,7 @@ impl FileView {
             return self.open_find(false);
         }
         self.look();
-        let (a, b) = self.panes[self.focus].picked();
+        let (a, b) = self.panes[self.focus].selection();
         let hits = &self.find.hits;
         // The place that is selected already has been seen.
         let next = if forward { hits.iter().find(|h| h.0 >= b && **h != (a, b)).or(hits.first()) } else { hits.iter().rev().find(|h| h.1 <= a).or(hits.last()) };
@@ -83,7 +83,7 @@ impl FileView {
 
     fn replace_one(&mut self) {
         self.look();
-        let (a, b) = self.panes[self.focus].picked();
+        let (a, b) = self.panes[self.focus].selection();
         if let (Some(re), true) = (self.find.shown().cloned(), self.find.hits.contains(&(a, b))) {
             let line = &self.panes[self.focus].doc.lines[a.line];
             let at = line.char_indices().nth(a.col).map_or(line.len(), |c| c.0);
@@ -158,7 +158,7 @@ impl FileView {
                     step = Some(true);
                 }
                 let n = self.find.hits.len();
-                let at = self.find.hits.binary_search(&self.panes[self.focus].picked()).ok();
+                let at = self.find.hits.binary_search(&self.panes[self.focus].selection()).ok();
                 let say = match (&self.find.pattern, at) {
                     (Some(Err(e)), _) => e.clone(),
                     _ if self.find.query.text.is_empty() => String::new(),
@@ -308,7 +308,7 @@ impl FileView {
                     p
                 })
                 .collect();
-            self.events.push(Event::NewTab(Box::new(v)));
+            self.events.push(Event::Show(Box::new(v)));
         }
         match jump {
             Some((Some(a), b)) => self.jump(0, a.start, b.map(|b| (last, b.start))),
@@ -400,17 +400,6 @@ impl FileView {
         }
     }
 
-    pub(super) fn take_all(&mut self, p: usize) {
-        self.show_base(false);
-        if p == 1 {
-            // The middle holds the common original until it is edited.
-            while self.panes[1].doc.undo().is_some() {}
-        } else {
-            self.merge_all(p, 1);
-        }
-        self.finish(true);
-    }
-
     pub(super) fn dialogs(&mut self, ctx: &Context) {
         if let Some(mut text) = self.goto.take() {
             let last = self.panes[self.focus].doc.lines.len();
@@ -486,7 +475,7 @@ impl FileView {
     }
 
     /// The status line: counts on the left, facts about the side on the right.
-    pub fn status_line(&mut self, ui: &mut Ui) {
+    pub(super) fn draw_status(&mut self, ui: &mut Ui) {
         let pal = theme::of(ui);
         let s = self.status();
         ui.horizontal(|ui| {

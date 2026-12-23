@@ -81,7 +81,7 @@ impl Desk {
             input.viewports.get_mut(&ViewportId::ROOT).unwrap().events.push(ViewportEvent::Close);
         }
         if std::mem::take(&mut self.paste) {
-            input.events.push(Event::Paste(self.robot.clipboard.clone()));
+            input.events.push(Input::Paste(self.robot.clipboard.clone()));
         }
         input.dropped_files = self.drop.drain(..).map(|p| DroppedFile { path: Some(p), ..Default::default() }).collect();
         self.robot.play(&mut input);
@@ -149,7 +149,7 @@ impl Desk {
     }
 
     fn tabs(&self) -> Vec<String> {
-        self.app.tabs.iter().map(View::title).collect()
+        self.app.tabs.iter().map(|t| t.title()).collect()
     }
 }
 

@@ -1,5 +1,6 @@
 //! Turns keys into commands.
 use super::*;
+use crate::paths;
 use crate::command::{shortcuts, Place, Shortcut};
 
 /// How long the second key of a shortcut may take.
@@ -10,29 +11,9 @@ pub(super) fn in_field(ctx: &Context) -> bool {
     ctx.memory(|m| m.focused()).is_some_and(|id| TextEdit::load_state(ctx, id).is_some())
 }
 
-/// Files and folders copied in a file manager arrive as text, one per line.
-pub(super) fn paths_in(text: &str) -> Option<Vec<PathBuf>> {
-    let path = |l: &str| {
-        let Some(uri) = l.strip_prefix("file://") else { return Some(PathBuf::from(l)) };
-        let (mut out, mut b) = (Vec::new(), uri.bytes());
-        while let Some(c) = b.next() {
-            let hex = |b: Option<u8>| (b? as char).to_digit(16);
-            out.push(if c == b'%' { (hex(b.next())? * 16 + hex(b.next())?) as u8 } else { c });
-        }
-        String::from_utf8(out).ok().map(PathBuf::from)
-    };
-    let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).take(4).collect();
-    let all: Vec<PathBuf> = lines.into_iter().map(path).collect::<Option<_>>()?;
-    (matches!(all.len(), 1..=3) && all.iter().all(|p| p.is_absolute() && p.exists())).then_some(all)
-}
-
 impl App {
     fn here(&self, place: Place) -> bool {
-        match place {
-            Place::Everywhere => true,
-            Place::Files => matches!(self.front(), Some(View::Files(_))),
-            Place::Folders => matches!(self.front(), Some(View::Folders(_))),
-        }
+        place == Place::Everywhere || self.front().is_some_and(|v| v.place() == place)
     }
 
     pub(super) fn keys(&mut self, ctx: &Context) {
@@ -67,30 +48,26 @@ impl App {
             return self.say(format!("{} was pressed. Now press {list}.", ctx.format_shortcut(&s.keys)));
         }
         // The key × of the number block is not a key of its own here.
-        if list && ctx.input(|i| i.modifiers.alt && i.events.iter().any(|e| matches!(e, Event::Text(t) if t == "*"))) {
+        if list && ctx.input(|i| i.modifiers.alt && i.events.iter().any(|e| matches!(e, Input::Text(t) if t == "*"))) {
             todo.push(Cmd::SelectModified);
         }
         for c in todo {
             self.run(c, ctx);
         }
         // Holding the key down must not close one thing after the other.
-        let escape = |e: &Event| matches!(e, Event::Key { key: Key::Escape, pressed: true, repeat: false, .. });
+        let escape = |e: &Input| matches!(e, Input::Key { key: Key::Escape, pressed: true, repeat: false, .. });
         if ctx.input(|i| i.events.iter().any(escape)) && !widgets::menu_open(ctx) {
-            let inside = match self.front_mut() {
-                Some(View::Files(v)) => v.escape(),
-                Some(View::Folders(v)) => v.escape(),
-                None => false,
-            };
+            let inside = self.front_mut().is_some_and(|v| v.escape());
             // In a text field it only takes the cursor out of there.
             if !inside && !self.field {
                 self.run(Cmd::Close, ctx);
             }
         }
         if !field && !self.here(Place::Files) {
-            let text = ctx.input(|i| i.events.iter().find_map(|e| if let Event::Paste(t) = e { Some(t.clone()) } else { None }));
-            if let Some(paths) = text.and_then(|t| paths_in(&t)) {
+            let text = ctx.input(|i| i.events.iter().find_map(|e| if let Input::Paste(t) = e { Some(t.clone()) } else { None }));
+            if let Some(paths) = text.and_then(|t| paths::pasted(&t)) {
                 // The files that open now must not get them as text.
-                ctx.input_mut(|i| i.events.retain(|e| !matches!(e, Event::Paste(_))));
+                ctx.input_mut(|i| i.events.retain(|e| !matches!(e, Input::Paste(_))));
                 self.receive(&paths, None);
             }
         }
@@ -100,12 +77,12 @@ impl App {
     fn second_key(&mut self, ctx: &Context, first: Key, all: &[Shortcut]) {
         let key = ctx.input_mut(|i| {
             let key = i.events.iter().find_map(|e| match e {
-                Event::Key { key, pressed: true, .. } => Some(*key),
+                Input::Key { key, pressed: true, .. } => Some(*key),
                 // This one never arrives as a key.
-                Event::Copy => Some(Key::C),
+                Input::Copy => Some(Key::C),
                 _ => None,
             })?;
-            i.events.retain(|e| !matches!(e, Event::Key { pressed: true, .. } | Event::Text(_) | Event::Copy));
+            i.events.retain(|e| !matches!(e, Input::Key { pressed: true, .. } | Input::Text(_) | Input::Copy));
             Some(key)
         });
         // Whoever goes on with the mouse has forgotten about the first key.

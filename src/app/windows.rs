@@ -159,10 +159,9 @@ impl App {
             return;
         }
         let pal = theme::palette(ctx.style().visuals.dark_mode);
-        let dir = files[0].is_dir();
-        let say = match (files.len(), self.front()) {
-            (1, Some(View::Files(_))) if !dir && !session::is_one(&files[0]) => "Drop the file on the side where you want it",
-            (1, Some(View::Folders(_))) if dir => "Drop the folder on the side where you want it",
+        let here = self.front().and_then(|v| v.welcomes(&files[0]));
+        let say = match (files.len(), here) {
+            (1, Some(say)) => say,
             (1, _) if session::is_one(&files[0]) => "Drop to open the saved comparison",
             (1, _) => "Drop to compare it with another one",
             (2 | 3, _) => "Drop to compare them",

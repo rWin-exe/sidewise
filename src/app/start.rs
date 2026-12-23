@@ -1,18 +1,7 @@
 //! The start page: what to compare, and what was compared last.
 use super::*;
+use crate::paths::{names, places};
 use eframe::egui::{CursorIcon, Painter};
-
-/// The names of what was compared, as "a.txt – b.txt".
-pub(super) fn names(paths: &[PathBuf]) -> String {
-    let name = |p: &PathBuf| p.file_name().map_or(p.display().to_string(), |n| n.to_string_lossy().into_owned());
-    let mut all: Vec<String> = paths.iter().map(name).collect();
-    all.dedup();
-    all.join(" – ")
-}
-
-pub(super) fn places(paths: &[PathBuf], between: &str) -> String {
-    paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(between)
-}
 
 /// The small drawing on a card: sheets or folders with a change in them.
 fn picture(p: &Painter, r: Rect, cmd: Cmd, color: Color32, pal: &theme::Palette) {
