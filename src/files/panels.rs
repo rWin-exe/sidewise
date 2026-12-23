@@ -179,7 +179,9 @@ impl FileView {
                     _ => format!("{n} found"),
                 };
                 ui.add_space(4.0);
-                ui.colored_label(if n == 0 { pal.warn } else { pal.soft }, say);
+                if !say.is_empty() {
+                    widgets::announce(&ui.colored_label(if n == 0 { pal.warn } else { pal.soft }, say));
+                }
                 ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                     if widgets::tool(ui, Tool { icon: Icon::Close, label: "", tip: "Close (Escape)", enabled: true, on: false }).clicked() {
                         self.find.open = false;

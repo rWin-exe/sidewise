@@ -170,6 +170,7 @@ impl Desk {
         self.ctx.enable_accesskit();
         self.frame();
         self.frame();
+        self.ctx.disable_accesskit();
         let nodes = std::mem::take(&mut self.nodes);
         // The scroll bars of the library say what they are by their role.
         let said = |n: &Node| n.role() == Role::ScrollBar || [n.label(), n.value()].iter().flatten().any(|t| !t.trim().is_empty());
@@ -769,7 +770,6 @@ fn moving_through_a_long_text() {
 
 /// Presses keys and buttons at random; nothing may ever break.
 fn play_wildly(d: &mut Desk, seed: u64, steps: usize) {
-    println!("--- seed {seed}");
     let mut rnd = random(seed);
     let keys = "ArrowUp ArrowDown ArrowLeft ArrowRight Home End PageUp PageDown Enter Tab Backspace Delete A B C D E F G H L M N P R S T V X Y Z 1 2 3 F1 F2 F3 F5 F6 Escape Equals Minus 0 Comma Slash";
     let keys: Vec<&str> = keys.split(' ').collect();
@@ -786,7 +786,6 @@ fn play_wildly(d: &mut Desk, seed: u64, steps: usize) {
             10 => format!("move {x} {y}; wheel {} {}", rnd(400) as i32 - 200, rnd(1500) as i32 - 700),
             _ => format!("wait {}", rnd(4)),
         };
-        // Only shown when something breaks.
         println!("{n}: {step}");
         d.robot.plan(&step);
         while !d.robot.done() {
@@ -798,6 +797,8 @@ fn play_wildly(d: &mut Desk, seed: u64, steps: usize) {
         }
         if n % 40 == 0 {
             d.settle();
+            let odd = d.nameless();
+            assert!(odd.is_empty(), "without a name: {odd:?}");
         }
     }
     d.settle();
@@ -822,25 +823,29 @@ fn wild_folders(seed: u64) {
 }
 
 /// A few rounds each time, or those the variable ROUNDS names, such as 10-50.
-fn rounds() -> std::ops::Range<u64> {
+fn each_round(play: impl Fn(u64)) {
     let var = std::env::var("ROUNDS").unwrap_or_default();
     let named = var.split_once('-').and_then(|(a, b)| Some(a.parse().ok()?..b.parse().ok()?));
-    named.unwrap_or(0..3)
+    for n in named.unwrap_or(0..3) {
+        // Only shown when something breaks: how to see it again.
+        println!("--- ROUNDS={n}-{}", n + 1);
+        play(n);
+    }
 }
 
 #[test]
 fn nothing_breaks_with_two_files() {
-    rounds().for_each(|n| wild_files(n * 2));
+    each_round(|n| wild_files(n * 2));
 }
 
 #[test]
 fn nothing_breaks_with_three_files() {
-    rounds().for_each(|n| wild_files(n * 2 + 1));
+    each_round(|n| wild_files(n * 2 + 1));
 }
 
 #[test]
 fn nothing_breaks_with_folders() {
-    rounds().for_each(wild_folders);
+    each_round(wild_folders);
 }
 
 #[test]

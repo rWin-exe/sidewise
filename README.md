@@ -27,13 +27,28 @@ that is searched for programs, for example `~/.local/bin`.
 
 | Place | What it does |
 |---|---|
-| `src/text` | reading and saving texts, comparing, coloring, structure, reports and patches |
+| `src/text` | reading texts, comparing and merging them, coloring, structure, reports and patches |
 | `src/files` | the view of two or three files |
 | `src/folders` | the view of two folders, copying and bringing them in line |
-| `src/app` | menus, tabs, start page, options, windows |
-| `src/robot.rs` | a mouse and keyboard for the tests; not part of the finished program |
+| `src/view.rs` | what every kind of comparison has to offer the window |
+| `src/app` | the window: menus, tabs, start page, options, dialogs |
+| `src/widgets.rs`, `src/theme.rs` | buttons, fields and menus that all of them share, and their colors |
+| `src/command.rs` | everything the program can be told to do, and the keys for it |
+| `src/disk.rs` | the only place that changes files |
+| `src/settings.rs` | the options, and how several windows share them |
+| `src/robot.rs`, `src/testing.rs` | a mouse and keyboard for the tests; not part of the finished program |
 
-`cargo test` runs all tests. They only write below `target/test-files`.
+A new kind of comparison implements `Comparison` from `src/view.rs` and gets a
+place in the enum `View` in `src/app.rs`; menus, tabs and closing work with it then.
+
+`cargo test` runs all tests, on Linux, Windows and macOS alike. They only write
+below `target/test-files`. Some of them use random input, and can take longer to
+find more:
+
+    MORE=50 cargo test files::tests               50 times as many texts to compare and merge
+    ROUNDS=10-50 cargo test nothing_breaks        40 other ways to click and type at random
+
+A failure says how to see it again, for example with `ROUNDS=17-18`.
 
 ## License
 

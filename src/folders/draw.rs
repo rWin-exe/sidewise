@@ -84,9 +84,6 @@ impl FolderView {
             }
         }
         self.arrange(st);
-        if self.rows.is_empty() {
-            self.nothing(ui, list, st);
-        }
         let mut menu = None;
         let mut child = ui.new_child(UiBuilder::new().max_rect(list));
         let mut scroll = ScrollArea::vertical().id_salt(self.id).auto_shrink(false);
@@ -114,6 +111,9 @@ impl FolderView {
         let line = Stroke::new(1.0_f32, pal.line);
         ui.painter().vline(area.left() + half, area.y_range(), line);
         ui.painter().vline(area.left() + half + MID, area.y_range(), line);
+        if self.rows.is_empty() {
+            self.nothing(ui, list, st);
+        }
         if let Some(c) = menu {
             self.grab_focus = true;
             self.run(c, &ctx, st);
@@ -166,7 +166,10 @@ impl FolderView {
         let mut job = LayoutJob::simple(say.into(), theme::text(15.0), ink, (list.width() - 60.0).min(700.0));
         job.halign = Align::Center;
         let words = ui.painter().layout_job(job);
-        ui.painter().galley(pos2(list.center().x, list.center().y - 20.0 - words.size().y / 2.0), words, ink);
+        let at = Rect::from_center_size(list.center() - vec2(0.0, 20.0), words.size());
+        // The lines around the middle must not run through the words.
+        ui.painter().rect_filled(at.expand2(vec2(14.0, 8.0)), 0.0, pal.paper);
+        ui.painter().galley(at.center_top(), words, ink);
     }
 
     fn head(&mut self, ui: &mut Ui, side: usize, r: Rect, st: &mut Settings) {
@@ -789,7 +792,8 @@ impl FolderView {
                 return;
             }
             if self.tree.items.is_empty() {
-                ui.label(RichText::new("No folders compared yet").color(pal.soft));
+                let say = if self.failed.is_some() { "The folders could not be compared" } else { "No folders compared yet" };
+                ui.label(RichText::new(say).color(pal.soft));
                 return;
             }
             let n = |s: State| self.tree.items.iter().filter(|i| !i.dir && i.state == s).count();
