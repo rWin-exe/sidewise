@@ -204,7 +204,9 @@ pub struct Doc {
     redo: Vec<(Edit, u64)>,
     /// What changed since somebody last asked, in order.
     changes: Vec<Change>,
-    /// Set while the text is the result of a merge, or could become one.
+    /// The text is the result of a merge, or could become one.
+    merges: bool,
+    /// Set with the first change to it. Until then the text is what it was.
     begun: Option<Begun>,
 }
 
@@ -298,18 +300,27 @@ impl Doc {
             undo: vec![],
             redo: vec![],
             changes: vec![],
+            merges: false,
             begun: None,
         }
     }
 
     /// From here on, changes to the text are part of a merge.
     pub fn begin(&mut self) {
-        self.begun = Some(Begun { lines: Arc::new(self.lines.clone()), trace: Trace::default() });
+        (self.merges, self.begun) = (true, None);
         self.undo.iter_mut().chain(&mut self.redo).for_each(|(e, _)| e.trace = None);
     }
 
+    /// How the merge began, as soon as something was changed since.
     pub fn begun(&self) -> Option<&Begun> {
         self.begun.as_ref()
+    }
+
+    /// Has to be called before the lines change.
+    fn remember(&mut self) {
+        if self.merges && self.begun.is_none() {
+            self.begun = Some(Begun { lines: Arc::new(self.lines.clone()), trace: Trace::default() });
+        }
     }
 
     pub fn load(path: &Path) -> Result<Doc, String> {
@@ -558,6 +569,7 @@ impl Doc {
 
     /// Replaces several ranges of whole lines at once, in order and as one step.
     pub fn replace_parts(&mut self, parts: &[(Range<usize>, &[String])]) {
+        self.remember();
         let mut trace = self.begun.as_ref().map(|b| b.trace.clone());
         let (mut new, mut at) = (Vec::with_capacity(self.lines.len()), 0);
         for (r, lines) in parts {
@@ -623,6 +635,7 @@ impl Doc {
         new_ends.truncate(new_ends.len() - tail);
         new_ends.drain(..head);
 
+        self.remember();
         let old: Vec<String> = self.lines.splice(r.clone(), new.iter().cloned()).collect();
         let old_ends: Vec<Eol> = self.ends.splice(r.clone(), new_ends.iter().copied()).collect();
         let trace = self.changed(r.start, &old, new.len());
@@ -658,6 +671,7 @@ impl Doc {
 
     pub fn undo(&mut self) -> Option<Pos> {
         let (mut e, was) = self.undo.pop()?;
+        self.remember();
         self.lines.splice(e.at..e.at + e.new.len(), e.old.iter().cloned());
         self.ends.splice(e.at..e.at + e.new.len(), e.old_ends.iter().copied());
         e.trace = self.returned(e.at, &e.new, e.old.len(), e.trace.take());
@@ -672,6 +686,7 @@ impl Doc {
 
     pub fn redo(&mut self) -> Option<Pos> {
         let (mut e, then) = self.redo.pop()?;
+        self.remember();
         self.lines.splice(e.at..e.at + e.old.len(), e.new.iter().cloned());
         self.ends.splice(e.at..e.at + e.old.len(), e.new_ends.iter().copied());
         e.trace = self.returned(e.at, &e.old, e.new.len(), e.trace.take());
