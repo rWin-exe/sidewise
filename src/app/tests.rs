@@ -457,7 +457,7 @@ fn shortcuts_with_two_keys() {
     d.go("key Ctrl+E; key Ctrl+S");
     assert!(d.app.st.show_spaces);
     d.go("key Ctrl+E");
-    assert_eq!(d.message(), "Ctrl+E was pressed. Now press S or W.");
+    assert_eq!(d.message().replace("Cmd", "Ctrl"), "Ctrl+E was pressed. Now press S or W.");
     d.go("key X");
     assert!(d.message().contains("means nothing here") && d.text(0) == "one");
     d.go("key Ctrl+E; click line 0 1 @ 0 5; type s");

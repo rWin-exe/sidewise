@@ -8,7 +8,7 @@ on:
     branches: ["**"]
     tags: ["v*"]
     # Counts for branches only: packages are tried whenever something about them changes.
-    paths: ["packaging/**", "build.rs", ".cargo/**", ".github/workflows/packages.yml"]
+    paths: ["packaging/**", "Cargo.*", "build.rs", ".cargo/**", ".github/workflows/packages.yml"]
   workflow_dispatch:
 
 permissions:
@@ -73,12 +73,9 @@ jobs:
       - uses: actions/download-artifact@v7
         with: { name: licenses }
       - name: Fetch the starter of AppImages
-        env:
-          SUM: 0000000000000000000000000000000000000000000000000000000000000000
         run: |
-          curl -fsSL https://api.github.com/repos/AppImage/type2-runtime/releases | grep -E '"(tag_name|browser_download_url|digest)"' | grep -E 'tag_name|x86_64|sha256' | head -40 || true
-          curl -fsSL -o runtime https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64
-          sha256sum runtime
+          curl -fsSL -o runtime https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64
+          echo "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d  runtime" | sha256sum -c
       - run: packaging/linux/build.sh target/release/sidewise THIRD-PARTY.txt runtime packages
       - uses: actions/upload-artifact@v6
         with: { name: linux, path: packages, if-no-files-found: error }
@@ -96,6 +93,7 @@ jobs:
       XDG_RUNTIME_DIR: /tmp
       LIBGL_ALWAYS_SOFTWARE: 1
     steps:
+      - uses: actions/checkout@v6
       - uses: actions/download-artifact@v7
         with: { name: linux }
       - name: Install the package
@@ -104,25 +102,22 @@ jobs:
           apt-get update
           # Without anything that is only recommended, so that a missing library shows.
           apt-get install -y --no-install-recommends ./sidewise_*.deb
-          apt-get install -y --no-install-recommends xvfb xauth libgl1-mesa-dri desktop-file-utils
+          apt-get install -y --no-install-recommends git xvfb xauth libgl1-mesa-dri desktop-file-utils
           desktop-file-validate /usr/share/applications/sidewise.desktop
-          echo "PROGRAM=/usr/bin/sidewise" >> "$GITHUB_ENV"
+          echo "PROGRAM=sidewise" >> "$GITHUB_ENV"
       - name: Take the AppImage
         if: startsWith(matrix.system, 'fedora')
         run: |
-          dnf install -y -q xorg-x11-server-Xvfb xauth mesa-dri-drivers mesa-libEGL mesa-libGL libxkbcommon-x11 libXcursor libXi libX11-xcb
+          dnf install -y -q git xorg-x11-server-Xvfb xauth mesa-dri-drivers mesa-libEGL mesa-libGL libxkbcommon-x11 libXcursor libXi libX11-xcb
           chmod +x ./*.AppImage
           # Containers can't mount the files in it.
           echo "APPIMAGE_EXTRACT_AND_RUN=1" >> "$GITHUB_ENV"
           echo "PROGRAM=$(echo "$PWD"/*.AppImage)" >> "$GITHUB_ENV"
-      - name: Start the program
-        run: |
-          "$PROGRAM" --version
-          xvfb-run -a -s "-screen 0 1400x900x24" "$PROGRAM" --example --screenshot picture.png
+      - run: xvfb-run -a -s "-screen 0 1400x900x24" packaging/check.sh "$PROGRAM" pictures
       - id: name
         run: echo "of=$(echo '${{ matrix.system }}' | tr ':' '-')" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v6
-        with: { name: "picture-${{ steps.name.outputs.of }}", path: picture.png, if-no-files-found: error }
+        with: { name: "pictures-${{ steps.name.outputs.of }}", path: pictures, if-no-files-found: error }
 
   windows-program:
     runs-on: windows-latest
@@ -161,6 +156,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
+      - uses: actions/checkout@v6
       - uses: actions/download-artifact@v7
         with: { name: windows }
       - name: Install
@@ -168,13 +164,9 @@ jobs:
           MSYS2_ARG_CONV_EXCL='*' ./Sidewise-*-windows-setup.exe /S
           ls -l "$LOCALAPPDATA/Programs/Sidewise"
           ls -l "$APPDATA/Microsoft/Windows/Start Menu/Programs/Sidewise.lnk"
-          echo "PROGRAM=$LOCALAPPDATA\\Programs\\Sidewise\\sidewise.exe" >> "$GITHUB_ENV"
-      - name: Start the program
-        run: |
-          "$PROGRAM" --version
-          "$PROGRAM" --example --screenshot picture.png
+      - run: packaging/check.sh '"$LOCALAPPDATA/Programs/Sidewise/sidewise.exe"' pictures
       - uses: actions/upload-artifact@v6
-        with: { name: picture-windows, path: picture.png, if-no-files-found: error }
+        with: { name: pictures-windows, path: pictures, if-no-files-found: error }
       - name: Uninstall
         run: |
           MSYS2_ARG_CONV_EXCL='*' "$LOCALAPPDATA/Programs/Sidewise/uninstall.exe" /S
@@ -196,17 +188,16 @@ jobs:
       - run: packaging/macos/build.sh THIRD-PARTY.txt packages
       - uses: actions/upload-artifact@v6
         with: { name: macos, path: packages, if-no-files-found: error }
-      - name: Install it and start the program
+      - name: Install
         run: |
           hdiutil attach -nobrowse -mountpoint /tmp/sidewise packages/*.dmg
           cp -R /tmp/sidewise/Sidewise.app /Applications
           hdiutil detach /tmp/sidewise
           codesign --verify --strict --verbose=2 /Applications/Sidewise.app
           lipo -archs /Applications/Sidewise.app/Contents/MacOS/sidewise
-          /Applications/Sidewise.app/Contents/MacOS/sidewise --version
-          /Applications/Sidewise.app/Contents/MacOS/sidewise --example --screenshot picture.png
+      - run: packaging/check.sh /Applications/Sidewise.app/Contents/MacOS/sidewise pictures
       - uses: actions/upload-artifact@v6
-        with: { name: picture-macos, path: picture.png, if-no-files-found: error }
+        with: { name: pictures-macos, path: pictures, if-no-files-found: error }
 
   release:
     if: github.ref_type == 'tag'

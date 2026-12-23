@@ -62,7 +62,13 @@ impl eframe::App for Running {
         }
     }
 
+    #[cfg(not(windows))]
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
+        self.app.end();
+    }
+
+    #[cfg(windows)]
+    fn on_exit(&mut self) {
         self.app.end();
     }
 }
@@ -78,6 +84,24 @@ fn borrow_console() {
     const PARENT: u32 = u32::MAX;
     // Safety: takes a plain number, and failing has no consequences.
     unsafe { AttachConsole(PARENT) };
+}
+
+/// Chooses how the window is drawn. A picture doesn't wait for the screen.
+#[cfg(not(windows))]
+fn draw_with(options: &mut eframe::NativeOptions, picture: bool) {
+    options.glow_options.vsync = !picture;
+}
+
+#[cfg(windows)]
+fn draw_with(options: &mut eframe::NativeOptions, picture: bool) {
+    use eframe::egui_wgpu::WgpuSetup;
+    if picture {
+        options.wgpu_options.surface.present_mode = wgpu::PresentMode::AutoNoVsync;
+    }
+    if let WgpuSetup::CreateNew(setup) = &mut options.wgpu_options.wgpu_setup {
+        // Texts are no reason to wake up the strong graphics card of a laptop.
+        setup.power_preference = wgpu::PowerPreference::LowPower;
+    }
 }
 
 /// Ends the program before there is a window.
@@ -132,9 +156,8 @@ fn main() {
             view = view.with_window_level(eframe::egui::WindowLevel::AlwaysOnBottom);
         }
     }
-    #[allow(unused_mut)]
     let mut options = eframe::NativeOptions { viewport: view, ..Default::default() };
-    options.glow_options.vsync = !taking;
+    draw_with(&mut options, taking);
     #[cfg(target_os = "macos")]
     if taking {
         options.event_loop_builder = Some(Box::new(|b| {

@@ -1,14 +1,32 @@
 # Sidewise
 
+[![Tests](https://github.com/rWin-exe/sidewise/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/rWin-exe/sidewise/actions/workflows/tests.yml)
+
 Compares and merges files and folders side by side. Everything stays on this
 computer; the program never goes online.
 
+## Install
+
+The [releases](https://github.com/rWin-exe/sidewise/releases) have a file for each
+system:
+
+| System | File |
+|---|---|
+| Windows 10 and later | `Sidewise-…-windows-setup.exe`, or the `.zip` to use it without installing anything |
+| macOS 11 and later | `Sidewise-…-macos.dmg`; drag Sidewise to the applications |
+| Debian 12, Ubuntu 24.04 and later | `sidewise_…_amd64.deb`, with `sudo apt install ./sidewise_…_amd64.deb` |
+| Other Linux systems | `Sidewise-…-x86_64.AppImage`; make it executable and start it |
+
+The packages have no paid signature, so the system asks before the first start. On
+Windows choose “More info” and “Run anyway”; on a Mac open the system settings,
+“Privacy & Security”, and choose “Open anyway”.
+
 ## Start
 
-    cargo run --release                          the start page
-    cargo run --release -- LEFT RIGHT            two files or two folders
-    cargo run --release -- LEFT MIDDLE RIGHT     three files
-    cargo run --release -- --help                everything else
+    sidewise                          the start page
+    sidewise LEFT RIGHT               two files or two folders
+    sidewise LEFT MIDDLE RIGHT        three files
+    sidewise --help                   everything else
 
 F1 shows all shortcuts inside the program.
 
@@ -20,8 +38,29 @@ F1 shows all shortcuts inside the program.
     git config --global mergetool.sidewise.cmd 'sidewise --merge "$LOCAL" "$BASE" "$REMOTE" --result "$MERGED"'
     git config --global mergetool.sidewise.trustExitCode true
 
-For this the finished program (`target/release/sidewise`) has to be in a folder
-that is searched for programs, for example `~/.local/bin`.
+Where the system doesn't find it by its name, write the whole path instead of the
+first `sidewise` between the quotes:
+
+| System | Path |
+|---|---|
+| Windows | `"$LOCALAPPDATA/Programs/Sidewise/sidewise.exe"` |
+| macOS | `/Applications/Sidewise.app/Contents/MacOS/sidewise` |
+
+## Build it
+
+    cargo run --release -- LEFT RIGHT
+
+needs Rust 1.95 or later and nothing else. The finished program is
+`target/release/sidewise`.
+
+GitHub runs the tests on all three systems with every push. When something about the
+packages changes, it builds them, installs each one on a fresh computer and starts it
+there. To publish a new version:
+
+1. Raise `version` in `Cargo.toml`, build once and commit both `Cargo` files.
+2. `git tag v0.3.0` and `git push origin v0.3.0`, with that version.
+3. After about a quarter of an hour the packages wait in a draft under “Releases”.
+   Nobody else sees it before you publish it.
 
 ## How it is built
 
