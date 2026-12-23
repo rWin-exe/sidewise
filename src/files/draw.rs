@@ -101,26 +101,13 @@ impl FileView {
         }
     }
 
-    /// The color of a change between a pair of sides. With three files both outer
-    /// ones are compared towards the middle.
+    /// The color of a change between a pair of sides. What was merged already
+    /// steps back behind what is still to do.
     fn color(&self, i: usize, g: usize, st: &Settings) -> [u8; 4] {
         let r = &self.regions[i];
-        let kind = if !self.three() {
-            r.kind
-        } else if r.r[g * 2].is_empty() {
-            Kind::OnlyRight
-        } else if r.r[1].is_empty() {
-            Kind::OnlyLeft
-        } else {
-            Kind::Modified
-        };
-        let c = match kind {
-            _ if r.moved => st.colors.moved,
-            Kind::Modified => st.colors.modified,
-            Kind::OnlyRight => st.colors.inserted,
-            Kind::OnlyLeft => st.colors.missing,
-        };
-        if self.active == Some(i) { brighter(c) } else { c }
+        let c = if r.moved { st.colors.moved } else { st.colors.of(r.kind(g, self.three())) };
+        let [red, green, blue, strength] = if self.active == Some(i) { brighter(c) } else { c };
+        [red, green, blue, if r.open { strength } else { strength / 2 }]
     }
 
     /// The changes on screen.
@@ -753,6 +740,11 @@ impl FileView {
         // While something is searched, the places found have a strip of their own.
         let (x1, x2) = (r.left() + 3.0, r.right() - if hits { 9.0 } else { 4.0 });
         let half = (x1 + x2 + 1.0) / 2.0;
+        let ink_of = |i: usize, g: usize| match (&self.regions[i], solid(self.color(i, g, st))) {
+            (r, _) if r.conflict => Color32::RED,
+            (r, c) if !r.open => theme::between(c, pal.panel, 0.55),
+            (_, c) => c,
+        };
         let list = match (self.three(), self.layout) {
             (false, _) | (_, Layout::First) => vec![(0, x1, x2)],
             (_, Layout::Last) => vec![(1, x1, x2)],
@@ -765,7 +757,7 @@ impl FileView {
             let y = r.top() + from * scale;
             let end = y + (len * scale).max(3.0);
             for (g, x1, x2) in list.iter().copied().filter(|x| self.regions[i].changed[x.0]) {
-                let ink = if self.regions[i].conflict { Color32::RED } else { solid(self.color(i, g, st)) };
+                let ink = ink_of(i, g);
                 // Thousands of changes share a few hundred pixels.
                 if (end - last[g].0 > 0.5) || ink != last[g].1 {
                     on.rect_filled(Rect::from_min_max(pos2(x1, y), pos2(x2, end)), 1.0, ink);

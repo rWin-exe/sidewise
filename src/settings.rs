@@ -1,5 +1,5 @@
 //! What the person can change, and where it is kept.
-use crate::text::diff::Rules;
+use crate::text::diff::{Kind, Rules};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -19,6 +19,16 @@ impl Default for Colors {
             inserted: [75, 235, 0, 65],
             missing: [255, 80, 120, 65],
             moved: [192, 192, 192, 60],
+        }
+    }
+}
+
+impl Colors {
+    pub fn of(&self, kind: Kind) -> [u8; 4] {
+        match kind {
+            Kind::Changed => self.modified,
+            Kind::New => self.inserted,
+            Kind::Missing => self.missing,
         }
     }
 }

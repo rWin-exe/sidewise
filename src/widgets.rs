@@ -118,7 +118,8 @@ pub fn divider(ui: &mut Ui) {
 
 /// The strip above a comparison that tells something about it. Returns the
 /// number of the clicked button; the one behind the last is the closing cross.
-pub fn notice(ui: &mut Ui, warn: bool, text: &str, buttons: &[&str]) -> Option<usize> {
+/// Some notices stay until something was decided, so they have none (`stays`).
+pub fn notice(ui: &mut Ui, warn: bool, stays: bool, text: &str, buttons: &[&str]) -> Option<usize> {
     let p = theme::of(ui);
     let mut out = None;
     Frame::none().fill(if warn { p.warn_soft } else { p.accent_soft }).inner_margin(Margin::symmetric(10.0, 3.0)).show(ui, |ui| {
@@ -126,7 +127,7 @@ pub fn notice(ui: &mut Ui, warn: bool, text: &str, buttons: &[&str]) -> Option<u
             let (r, _) = ui.allocate_exact_size(vec2(17.0, 17.0), Sense::hover());
             icons::draw(ui.painter(), r, if warn { Icon::Warn } else { Icon::Info }, if warn { p.warn } else { p.accent });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if tool(ui, Tool { icon: Icon::Close, label: "", tip: "Hide this message", enabled: true, on: false }).clicked() {
+                if !stays && tool(ui, Tool { icon: Icon::Close, label: "", tip: "Hide this message", enabled: true, on: false }).clicked() {
                     out = Some(buttons.len());
                 }
                 for (n, b) in buttons.iter().enumerate().rev() {

@@ -13,8 +13,9 @@ use crate::settings::{Layout, Settings};
 use crate::text::diff::{Diff, Kind, Region, Side};
 use crate::text::doc::{size_text, Change, Disk, Doc, Enc, Eol, Pos};
 use crate::text::export;
+use crate::text::merge::{self, Open};
 use crate::text::syntax::{Highlight, Lang};
-use compare::{Job, Key, Parts};
+use compare::{Job, Key, Parts, Texts};
 use eframe::egui::{self, Context, Pos2, Rect};
 use rows::{Plan, Row, Rows};
 use std::cell::RefCell;
@@ -22,6 +23,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub struct Pane {
@@ -45,6 +47,9 @@ pub struct Pane {
     disk: Disk,
     /// Only to look at.
     fixed: bool,
+    /// What the text was at first. With three files the changes of both outer
+    /// sides are measured by that of the middle one.
+    origin: Option<Arc<Vec<String>>>,
 }
 
 impl Pane {
@@ -66,7 +71,13 @@ impl Pane {
             bookmarks: BTreeSet::new(),
             disk: Disk::Same,
             fixed: false,
+            origin: None,
         }
+    }
+
+    /// From here on, changes to the text are part of a merge.
+    fn begin(&mut self) {
+        self.origin = Some(Arc::new(self.doc.lines.clone()));
     }
 
     /// Size and date of the file for the tip over its path.
@@ -108,6 +119,8 @@ pub enum Saved {
 enum Ask {
     Overwrite(usize),
     Reload,
+    /// The merge shall be accepted, but something is still missing in it.
+    Unfinished,
 }
 
 /// What the program around this view has to know.
@@ -138,12 +151,15 @@ enum Place {
     Remove,
 }
 
-/// The difference to go to once a merged text has been compared again.
+/// What to do once a merged text has been compared again.
 #[derive(Clone, Copy, PartialEq)]
 enum Then {
-    /// The first one at or behind a line of a side.
+    /// Go to the first difference at or behind a line of a side.
     Near(usize, usize),
+    /// Go to the first conflict.
     Conflict,
+    /// End the merge if nothing is missing in it.
+    Accept,
 }
 
 /// The parts of a line that differ from its neighbours.
@@ -188,6 +204,10 @@ pub struct FileView {
     pub panes: Vec<Pane>,
     diffs: Vec<Diff>,
     pub regions: Vec<Region>,
+    /// What the middle of three files still lacks from the outer ones.
+    open: Vec<Open>,
+    /// The revision of the middle text right after everything was merged.
+    merged: Option<u64>,
     parts: Option<Parts>,
     seen: Option<Key>,
     load: u64,
@@ -266,6 +286,8 @@ impl FileView {
             panes: docs.into_iter().map(Pane::new).collect(),
             diffs: vec![],
             regions: vec![],
+            open: vec![],
+            merged: None,
             parts: None,
             seen: None,
             load: 0,
@@ -314,6 +336,9 @@ impl FileView {
             letters: true,
             places: vec![],
         };
+        if v.three() {
+            v.panes.iter_mut().for_each(Pane::begin);
+        }
         v.check_twice();
         v
     }
@@ -345,6 +370,7 @@ impl FileView {
         to.binary = base.binary;
         to.accept_disk();
         let mut v = FileView::new(vec![mine, to, theirs]);
+        v.focus = 1;
         v.merge = Some(MergeTool { accepted: false, base: text, aside: None });
         v
     }
@@ -356,6 +382,7 @@ impl FileView {
         let other = m.aside.take().unwrap_or_else(|| {
             let mut p = Pane::new(Doc::from_text(&m.base, Enc::Utf8, None));
             (p.title, p.lang, p.fixed) = (Some("Common original".into()), lang, true);
+            p.begin();
             p
         });
         let was = std::mem::replace(&mut self.panes[1], other);
@@ -367,6 +394,8 @@ impl FileView {
     fn other_texts(&mut self) {
         self.load += 1;
         self.regions.clear();
+        self.open.clear();
+        self.merged = None;
         self.arranged = None;
         self.active = None;
     }
@@ -459,21 +488,38 @@ impl FileView {
         if let Some(i) = self.active.and_then(|a| live.iter().position(|x| *x == a)) {
             text = format!("Difference {} of {n}", i + 1);
         }
-        let conflicts = live.iter().filter(|i| self.regions[**i].conflict).count();
-        if self.three() {
-            text += &format!("  ·  {}", if conflicts == 0 { "no conflicts".into() } else { plural(conflicts, "conflict") });
-        } else if n > 0 {
-            let count = |k: Kind| live.iter().filter(|i| self.regions[**i].kind == k).count();
-            let kinds = [(Kind::Modified, "changed"), (Kind::OnlyRight, "new"), (Kind::OnlyLeft, "missing")];
+        if n == 0 {
+            // Nothing to add.
+        } else if self.three() {
+            text += "  ·  ";
+            text += &match self.missing() {
+                (0, 0) => "everything is merged".into(),
+                (0, n) => format!("{} to merge", plural(n, "change")),
+                (c, 0) => plural(c, "conflict"),
+                (c, n) => format!("{} and {} to merge", plural(c, "conflict"), plural(n, "other change")),
+            };
+        } else {
+            let count = |k: Kind| live.iter().filter(|i| self.regions[**i].kind(0, false) == k).count();
+            let kinds = [(Kind::Changed, "changed"), (Kind::New, "new"), (Kind::Missing, "missing")];
             let list: Vec<String> = kinds.iter().map(|(k, t)| (count(*k), t)).filter(|x| x.0 > 0).map(|(n, t)| format!("{n} {t}")).collect();
             text += &format!("  ·  {}", list.join(", "));
         }
         Status { text, busy: self.job.is_some(), place }
     }
 
+    /// How many conflicts, and how many changes only one side made, the merged
+    /// file doesn't hold yet.
+    fn missing(&self) -> (usize, usize) {
+        let conflicts = self.open.iter().filter(|o| o.conflict).count();
+        (conflicts, self.open.len() - conflicts)
+    }
+
     /// Puts a text on a side, in place of what was there.
     fn put(&mut self, p: usize, doc: Doc) {
         self.panes[p] = Pane::new(doc);
+        if self.three() {
+            self.panes[p].begin();
+        }
         self.other_texts();
         self.seen = None;
         self.v = 0.0;
@@ -609,11 +655,27 @@ impl FileView {
         }
     }
 
+    /// Whether a side holds a merged text and no longer the file it began as.
+    fn is_result(&self, p: usize) -> bool {
+        p == 1 && (self.merge.is_some() || (self.three() && self.result_saved))
+    }
+
+    /// Reads all files again. Not the one Git waits for: there it left marks in
+    /// the text, and the merge here is meant to take their place.
+    fn reload_all(&mut self) {
+        (0..self.panes.len()).filter(|p| *p != 1 || self.merge.is_none()).collect::<Vec<_>>().into_iter().for_each(|p| self.reload(p));
+    }
+
     fn reload(&mut self, p: usize) {
         if self.panes[p].doc.path.is_some() {
             self.panes[p].disk = Disk::Same;
             match self.panes[p].doc.reload() {
-                Ok(()) => self.letters = true,
+                Ok(()) => {
+                    self.letters = true;
+                    if self.three() && !self.is_result(p) {
+                        self.panes[p].begin();
+                    }
+                }
                 Err(e) => {
                     self.panes[p].doc.accept_disk();
                     self.message = Some(e);
@@ -631,7 +693,8 @@ impl FileView {
         self.checked = Instant::now();
         for p in 0..self.panes.len() {
             let disk = self.panes[p].doc.disk();
-            if disk == Disk::Changed && st.watch && !self.panes[p].doc.dirty() {
+            // A merge is never thrown away without asking.
+            if disk == Disk::Changed && st.watch && !self.panes[p].doc.dirty() && !self.is_result(p) {
                 self.message = Some(format!("Another program changed “{}”. It was read again.", self.panes[p].name()));
                 self.reload(p);
             } else {
@@ -714,9 +777,11 @@ impl FileView {
 
     fn compare(&mut self, ctx: &Context, key: Key) {
         let texts: Vec<&[String]> = self.panes.iter().map(|p| &p.doc.lines[..]).collect();
+        let origin = self.panes[1].origin.clone().filter(|_| self.three());
         if compare::at_once(&texts, self.took) {
             let colors: Vec<Option<&Highlight>> = self.panes.iter().map(|p| p.colors.as_ref()).collect();
-            if let Some(out) = compare::compute(&texts, &colors, &key, None) {
+            let texts = Texts { sides: &texts, origin: origin.as_ref().map(|o| &o[..]) };
+            if let Some(out) = compare::compute(texts, &colors, &key, None) {
                 self.accept(key, out);
             }
             return;
@@ -740,7 +805,7 @@ impl FileView {
         }
         let owned = texts.iter().map(|t| t.to_vec()).collect();
         let colors = self.panes.iter().map(|p| p.colors.clone()).collect();
-        self.job = Some(Job::start(owned, colors, key, ctx.clone()));
+        self.job = Some(Job::start(owned, origin, colors, key, ctx.clone()));
         if !self.compared() && self.regions.is_empty() {
             self.regions = compare::unknown(&self.panes.iter().map(|p| &p.doc.lines[..]).collect::<Vec<_>>());
             self.turn += 1;
@@ -757,6 +822,13 @@ impl FileView {
         let at = self.active.map(|a| self.regions[a].r[f].clone());
         self.diffs = out.diffs;
         self.regions = out.regions;
+        self.open = out.open;
+        if self.merged == Some(self.panes[1].doc.rev) {
+            // Where equal lines stand close together, a change that was merged
+            // just now may look as if it was still missing.
+            self.open.retain(|o| o.conflict);
+            compare::show_open(&mut self.regions, &self.open);
+        }
         self.parts = out.parts;
         self.took = Some(out.took);
         self.seen = Some(key);
@@ -766,10 +838,11 @@ impl FileView {
         self.active = at.and_then(|r| self.live().find(|i| self.regions[*i].r[f].start <= r.start && r.start <= self.regions[*i].r[f].end));
     }
 
-    /// Goes to the next difference after a merge.
+    /// Goes on with what waited for the comparison.
     fn go_on(&mut self) {
         let Some(then) = self.then.take() else { return };
         let next = match then {
+            Then::Accept => return self.finish(false),
             Then::Near(p, line) => self.live().find(|i| self.regions[*i].r[p].start >= line).or(self.live().last()),
             Then::Conflict => self.live().find(|i| self.regions[*i].conflict).or(self.live().next()),
         };
@@ -997,40 +1070,34 @@ impl FileView {
         let n = self.panes[to].doc.lines.len();
         let all = self.panes[from].doc.lines.clone();
         self.panes[to].doc.replace_lines(0..n, all);
-        self.focus = to;
+        // Undo is meant for the side that just changed.
+        (self.focus, self.grab_focus) = (to, true);
         self.active = None;
     }
 
-    /// Takes over every change that only one side made.
+    /// Takes over every change that only one side made and that isn't there yet.
     fn auto_merge(&mut self) {
         if !self.may_change(1) {
             return;
         }
-        let mid = &self.panes[1].doc.lines;
-        let (mut new, mut at, mut done) = (Vec::new(), 0, 0);
-        for r in &self.regions {
-            new.extend_from_slice(&mid[at..r.r[1].start]);
-            if r.conflict || r.ignored {
-                new.extend_from_slice(&mid[r.r[1].clone()]);
-            } else {
-                let from = if r.changed[0] { 0 } else { 2 };
-                new.extend_from_slice(&self.panes[from].doc.lines[r.r[from].clone()]);
-                done += 1;
-            }
-            at = r.r[1].end;
+        if self.panes.iter().any(|p| p.doc.binary) {
+            self.message = Some(NOT_TEXT.into());
+            return;
         }
-        new.extend_from_slice(&mid[at..]);
-        let left = self.regions.iter().filter(|r| r.conflict).count();
-        if done == 0 {
+        let [l, mid, r] = [0, 1, 2].map(|p| &self.panes[p].doc.lines[..]);
+        let (new, done) = merge::apply(&self.open, l, mid, r);
+        if done == 0 || !self.exact() {
             self.message = Some("Nothing to merge automatically.".into());
             return;
         }
-        let n = mid.len();
+        let (n, conflicts) = (mid.len(), self.missing().0);
         self.panes[1].doc.replace_lines(0..n, new);
-        self.focus = 1;
+        self.merged = Some(self.panes[1].doc.rev);
+        (self.focus, self.grab_focus) = (1, true);
         self.active = None;
         self.then = Some(Then::Conflict);
-        self.message = Some(format!("Merged {}. {} left for you.", plural(done, "change"), plural(left, "conflict")));
+        let left = if conflicts == 0 { "There are no conflicts.".into() } else { format!("{} left for you.", plural(conflicts, "conflict")) };
+        self.message = Some(format!("Merged {}. {left}", plural(done, "change")));
     }
 
     fn sides(&self) -> Vec<Side<'_>> {
@@ -1106,7 +1173,7 @@ impl FileView {
             }),
             Cmd::RemoveBlock => self.current().is_some_and(|i| !self.regions[i].r[self.focus].is_empty()),
             Cmd::AllLeft | Cmd::AllRight => self.live().next().is_some(),
-            Cmd::AutoMerge => three && self.live().any(|i| !self.regions[i].conflict),
+            Cmd::AutoMerge => three && self.exact() && self.missing().1 > 0,
             Cmd::Open(p) => p < self.panes.len(),
             Cmd::Activate(p) | Cmd::ActivatePath(p) => self.visible_panes().contains(&p),
             Cmd::Refresh | Cmd::SaveSession => self.panes.iter().any(|p| p.doc.path.is_some()),
@@ -1147,7 +1214,7 @@ impl FileView {
             }
             Cmd::AutoMerge if self.three() => self.auto_merge(),
             Cmd::TakeAll(p) if self.merge.is_some() => self.take_all(p),
-            Cmd::Accept if self.merge.is_some() => self.finish(),
+            Cmd::Accept if self.merge.is_some() => self.accept_merge(),
             Cmd::ShowBase => self.show_base(self.merge.as_ref().is_some_and(|m| m.aside.is_none())),
             Cmd::Save => drop(self.save(f, false, false)),
             Cmd::SaveAs => drop(self.save(f, true, false)),
@@ -1157,7 +1224,7 @@ impl FileView {
                 if self.dirty() {
                     self.ask = Some(Ask::Reload);
                 } else {
-                    (0..self.panes.len()).for_each(|p| self.reload(p));
+                    self.reload_all();
                 }
             }
             Cmd::Report => {
@@ -1229,8 +1296,19 @@ impl FileView {
         self.grab_focus = true;
     }
 
-    /// Saves the merged file and ends the merge.
-    fn finish(&mut self) {
+    /// Ends the merge as soon as it is clear that nothing is missing in it.
+    fn accept_merge(&mut self) {
+        self.show_base(false);
+        self.then = Some(Then::Accept);
+    }
+
+    /// Saves the merged file and ends the merge. Asks first if a change would get
+    /// lost by that, unless `anyway` says that this is meant.
+    fn finish(&mut self, anyway: bool) {
+        if !anyway && !self.open.is_empty() {
+            self.ask = Some(Ask::Unfinished);
+            return;
+        }
         if self.save(1, false, true) == Saved::Yes {
             if let Some(m) = &mut self.merge {
                 m.accepted = true;

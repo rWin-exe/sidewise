@@ -335,10 +335,10 @@ impl FileView {
             let to = m.aside.as_ref().unwrap_or(&self.panes[1]).name();
             let other = if m.aside.is_some() { "Show the merged file" } else { "Show the original" };
             let say = format!("Another program waits for the merged file “{to}”.");
-            match widgets::notice(ui, false, &say, &[other, "Take mine", "Take the original", "Take theirs", "Accept the result"]) {
+            match widgets::notice(ui, false, true, &say, &[other, "Take mine", "Take the original", "Take theirs", "Accept the result"]) {
                 Some(0) => self.show_base(m.aside.is_none()),
                 Some(n @ 1..=3) => self.take_all(n - 1),
-                Some(4) => self.finish(),
+                Some(4) => self.accept_merge(),
                 _ => {}
             }
         }
@@ -348,7 +348,7 @@ impl FileView {
                 Disk::Same => {}
                 Disk::Changed => {
                     let say = format!("Another program changed “{name}”.");
-                    match widgets::notice(ui, true, &say, &["Keep my version", "Read it again"]) {
+                    match widgets::notice(ui, true, false, &say, &["Keep my version", "Read it again"]) {
                         Some(1) => self.reload(p),
                         Some(_) => {
                             self.panes[p].doc.accept_disk();
@@ -359,7 +359,7 @@ impl FileView {
                 }
                 Disk::Gone => {
                     let say = format!("“{name}” was moved or deleted. Saving creates it again.");
-                    if widgets::notice(ui, true, &say, &[]).is_some() {
+                    if widgets::notice(ui, true, false, &say, &[]).is_some() {
                         self.panes[p].doc.accept_disk();
                         self.panes[p].disk = Disk::Same;
                     }
@@ -394,7 +394,7 @@ impl FileView {
         // Once a message no longer fits, it may show up again later.
         self.hidden.retain(|k| say.iter().any(|s| s.0 == *k));
         for (key, warn, text) in say {
-            if !self.hidden.contains(key) && widgets::notice(ui, warn, &text, &[]).is_some() {
+            if !self.hidden.contains(key) && widgets::notice(ui, warn, false, &text, &[]).is_some() {
                 self.hidden.insert(key);
             }
         }
@@ -408,7 +408,7 @@ impl FileView {
         } else {
             self.merge_all(p, 1);
         }
-        self.finish();
+        self.finish(true);
     }
 
     pub(super) fn dialogs(&mut self, ctx: &Context) {
@@ -449,7 +449,34 @@ impl FileView {
                 if let Some(n) = answer {
                     self.ask = None;
                     if n == 1 {
-                        (0..self.panes.len()).for_each(|p| self.reload(p));
+                        self.reload_all();
+                    }
+                }
+            }
+            Some(Ask::Unfinished) => {
+                let (conflicts, others) = self.missing();
+                let what = match (conflicts, others) {
+                    (0, n) => plural(n, "change"),
+                    (c, 0) => plural(c, "conflict"),
+                    (c, n) => format!("{} and {}", plural(c, "conflict"), plural(n, "other change")),
+                };
+                let one = conflicts + others == 1;
+                let say = format!("{what} {} not in the merged file yet. If you accept it now, {} left out.", if one { "is" } else { "are" }, if one { "it is" } else { "they are" });
+                let go_on = if conflicts > 0 { "Show the conflict" } else { "Merge the rest" };
+                let answer = widgets::dialog(ctx, "The merge isn't complete", 440.0, |ui| {
+                    ui.label(say);
+                    widgets::answers(ui, &["Cancel", "Accept anyway", go_on])
+                });
+                if let Some(n) = answer {
+                    self.ask = None;
+                    match n {
+                        0 => self.grab_focus = true,
+                        1 => self.finish(true),
+                        _ if conflicts > 0 => self.then = Some(Then::Conflict),
+                        _ => {
+                            self.auto_merge();
+                            self.then = Some(Then::Accept);
+                        }
                     }
                 }
             }

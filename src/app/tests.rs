@@ -299,6 +299,8 @@ fn files_changed_elsewhere_are_noticed() {
 fn merging_three_files() {
     let (mut d, f) = Desk::files(&["A\nb\nc\nd\nE1\n", "a\nb\nc\nd\ne\n", "a\nb\nC\nd\nE2\n"]);
     assert_eq!(d.view().regions.len(), 3);
+    d.go("click text 0; click tool AutoMerge; key Ctrl+Z");
+    assert_eq!(d.text(1), "a\nb\nc\nd\ne\n", "the keys belong to the merged text now");
     d.go("click tool AutoMerge");
     assert_eq!(d.text(1), "A\nb\nC\nd\ne\n");
     assert!(d.view().regions[d.view().active.unwrap()].conflict && d.message().contains("1 conflict"));
@@ -357,6 +359,36 @@ fn merging_for_another_program() {
     d.settle();
     d.go("key Enter");
     assert_eq!((read(&to).as_str(), d.app.code, d.ended), ("A\nb\nc\nd\nE\n", 0, true));
+}
+
+#[test]
+fn a_merge_is_not_accepted_by_accident() {
+    // Nothing was merged: accepting now would lose the work of both.
+    let (mut d, to) = merge_desk();
+    d.go("click Accept the result");
+    assert!(d.sees("Accept anyway") && !d.ended && read(&to) == "<<<<<<<");
+    d.go("key Escape");
+    assert!(!d.sees("Accept anyway") && !d.ended && d.app.code == 1);
+    d.go("click Accept the result; key Enter");
+    assert_eq!((read(&to).as_str(), d.app.code, d.ended), ("A\nb\nc\nd\nE\n", 0, true));
+
+    // Whoever means it can do it, also while the original is shown.
+    let (mut d, to) = merge_desk();
+    d.go("click Show the original; click Accept the result; click Accept anyway");
+    assert_eq!((read(&to).as_str(), d.app.code, d.ended), ("a\nb\nc\nd\ne\n", 0, true));
+}
+
+#[test]
+fn a_merge_survives_reading_again() {
+    let (mut d, to) = merge_desk();
+    d.go("key F5");
+    assert_eq!(d.text(1), "a\nb\nc\nd\ne\n", "the marks of Git are not the original");
+    d.go("click tool AutoMerge");
+    put(to.clone(), "written by somebody else");
+    std::thread::sleep(Duration::from_millis(1000));
+    d.settle();
+    // It is told, but nothing is thrown away.
+    assert!(d.text(1) == "A\nb\nc\nd\nE\n" && d.sees("Keep my version"));
 }
 
 #[test]

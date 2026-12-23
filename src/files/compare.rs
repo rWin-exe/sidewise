@@ -1,7 +1,8 @@
 //! Compares all sides, at once when they are small and in the background when
 //! they are large. Until a new result arrives, the old one follows every edit.
-use crate::text::diff::{self, Diff, Kind, Region, Rules, Side};
+use crate::text::diff::{self, Diff, Region, Rules, Side};
 use crate::text::doc::Change;
+use crate::text::merge::{self, Open};
 use crate::text::outline::outline;
 use crate::text::runs::Effort;
 use crate::text::structure;
@@ -31,9 +32,19 @@ pub struct Key {
 
 pub type Parts = Result<Vec<structure::Row>, &'static str>;
 
+/// What is compared: all sides and, for three of them, the text the middle one
+/// started as.
+#[derive(Clone, Copy)]
+pub struct Texts<'a> {
+    pub sides: &'a [&'a [String]],
+    pub origin: Option<&'a [String]>,
+}
+
 pub struct Outcome {
     pub diffs: Vec<Diff>,
     pub regions: Vec<Region>,
+    /// The changes of the outer sides that the middle one doesn't hold yet.
+    pub open: Vec<Open>,
     pub parts: Option<Parts>,
     /// Colors that were missing and had to be found first.
     pub colors: Vec<Option<Highlight>>,
@@ -41,8 +52,9 @@ pub struct Outcome {
 }
 
 /// `None` when it was called off.
-pub fn compute(texts: &[&[String]], colors: &[Option<&Highlight>], key: &Key, stop: Option<&AtomicBool>) -> Option<Outcome> {
+pub fn compute(texts: Texts, colors: &[Option<&Highlight>], key: &Key, stop: Option<&AtomicBool>) -> Option<Outcome> {
     let begun = Instant::now();
+    let Texts { sides: texts, origin } = texts;
     let gone = || stop.is_some_and(|s| s.load(Ordering::Relaxed));
     let new: Vec<Option<Highlight>> = std::thread::scope(|s| {
         let start = |p: usize| colors[p].is_none().then(|| (texts[p], key.langs[p]));
@@ -75,14 +87,61 @@ pub fn compute(texts: &[&[String]], colors: &[Option<&Highlight>], key: &Key, st
     if gone() {
         return None;
     }
-    let regions = if let [a, b] = &diffs[..] { diff::regions3(a, b, texts[0], texts[2]) } else { diff::regions2(&diffs[0]) };
+    let (mut regions, mut open) = (vec![], vec![]);
+    if let [l, r] = &diffs[..] {
+        regions = diff::regions3(l, r, texts[0], texts[2]);
+        open = match origin.filter(|o| *o != texts[1]) {
+            Some(o) => left_to_merge(o, [side(0), side(1), side(2)], &diffs, key, stop),
+            // Nobody touched the middle so far.
+            None => merge::open(&regions, &[], &l.blocks, &r.blocks),
+        };
+        show_open(&mut regions, &open);
+        if gone() {
+            return None;
+        }
+    } else {
+        regions.extend(diff::regions2(&diffs[0]));
+    }
     let parts = key.outline.then(|| {
         let last = texts.len() - 1;
         let blank = Highlight::default();
         let list = |p: usize| outline(key.langs[p], texts[p], color(p).unwrap_or(&blank));
         list(0).and_then(|a| structure::compare(&a, &list(last)?, texts[0], texts[last]))
     });
-    Some(Outcome { diffs, regions, parts, colors: new, took: begun.elapsed() })
+    Some(Outcome { diffs, regions, open, parts, colors: new, took: begun.elapsed() })
+}
+
+/// The changes to `origin` that the middle side lacks, now that it is no longer
+/// the original itself.
+fn left_to_merge(origin: &[String], [l, mid, r]: [Side; 3], diffs: &[Diff], key: &Key, stop: Option<&AtomicBool>) -> Vec<Open> {
+    let colors = if key.rules.ignore_comments { Highlight::new(key.langs[1], origin) } else { Highlight::default() };
+    let o = Side { lines: origin, spans: &colors.spans };
+    // Nobody will see these, so nothing has to be found inside of the lines.
+    let rules = Rules { similar_lines: false, ..key.rules.clone() };
+    let plain = Rules { similar_lines: false, ..Rules::default() };
+    let find = |a: Side, b: Side, rules: &Rules| diff::compare(a, b, rules, &mut Effort { stop, ..Effort::default() });
+    let (left, right, edits) = if origin.len() > SMALL {
+        std::thread::scope(|s| {
+            let left = s.spawn(|| find(l, o, &rules));
+            let right = s.spawn(|| find(o, r, &rules));
+            let edits = find(o, mid, &plain);
+            (left.join().unwrap_or_default(), right.join().unwrap_or_default(), edits)
+        })
+    } else {
+        (find(l, o, &rules), find(o, r, &rules), find(o, mid, &plain))
+    };
+    let changes = diff::regions3(&left, &right, l.lines, r.lines);
+    merge::open(&changes, &edits.blocks, &diffs[0].blocks, &diffs[1].blocks)
+}
+
+/// Marks the regions that hold something open. A conflict somebody decided about
+/// is none any more, even if all three texts still differ there.
+pub fn show_open(regions: &mut [Region], open: &[Open]) {
+    for r in regions {
+        let near = open.partition_point(|o| o.at.end < r.r[1].start);
+        let here = || open[near..].iter().take_while(|o| o.at.start <= r.r[1].end).filter(|o| diff::meets(&o.at, &r.r[1]));
+        (r.open, r.conflict) = (here().next().is_some(), here().any(|o| o.conflict));
+    }
 }
 
 /// Whether the wait would be too short to notice.
@@ -99,14 +158,15 @@ pub struct Job {
 }
 
 impl Job {
-    pub fn start(texts: Vec<Vec<String>>, colors: Vec<Option<Highlight>>, key: Key, ctx: eframe::egui::Context) -> Job {
+    pub fn start(texts: Vec<Vec<String>>, origin: Option<Arc<Vec<String>>>, colors: Vec<Option<Highlight>>, key: Key, ctx: eframe::egui::Context) -> Job {
         let (tx, rx) = channel();
         let stop = Arc::new(AtomicBool::new(false));
         let (key2, stop2) = (key.clone(), stop.clone());
         std::thread::spawn(move || {
-            let texts: Vec<&[String]> = texts.iter().map(|t| &t[..]).collect();
+            let sides: Vec<&[String]> = texts.iter().map(|t| &t[..]).collect();
             let colors: Vec<Option<&Highlight>> = colors.iter().map(|c| c.as_ref()).collect();
-            let _ = tx.send(compute(&texts, &colors, &key2, Some(&stop2)));
+            let texts = Texts { sides: &sides, origin: origin.as_ref().map(|o| &o[..]) };
+            let _ = tx.send(compute(texts, &colors, &key2, Some(&stop2)));
             ctx.request_repaint();
         });
         Job { key, rx, stop }
@@ -131,7 +191,7 @@ impl Drop for Job {
 /// One region over everything, for texts that were never compared.
 pub fn unknown(texts: &[&[String]]) -> Vec<Region> {
     let len = |p: usize| texts.get(p).map_or(0, |t| t.len());
-    vec![Region { r: [0..len(0), 0..len(1), 0..len(2)], kind: Kind::Modified, changed: [false; 2], conflict: false, ignored: true, moved: false }]
+    vec![Region { r: [0..len(0), 0..len(1), 0..len(2)], changed: [false; 2], conflict: false, ignored: true, moved: false, open: false }]
 }
 
 /// Keeps the regions in step with an edit on side `p`. The lines between two
@@ -158,16 +218,11 @@ pub fn follow(regions: &mut Vec<Region>, texts: &[&[String]], p: usize, c: Chang
     let three = texts.len() == 3;
     let changed = [differ(0, 1), three && differ(1, 2)];
     let new = changed.contains(&true).then(|| Region {
-        kind: match (r[0].is_empty(), r[1].is_empty()) {
-            _ if three => Kind::Modified,
-            (true, _) => Kind::OnlyRight,
-            (_, true) => Kind::OnlyLeft,
-            _ => Kind::Modified,
-        },
         changed: if three { changed } else { [true, false] },
         conflict: three && changed == [true, true] && differ(0, 2),
         ignored: false,
         moved: false,
+        open: true,
         r: r.clone(),
     });
     regions.splice(i..j, new);
@@ -189,6 +244,11 @@ mod tests {
         Key { revs: vec![0; n], langs: vec![Lang::default(); n], rules: Rules::default(), outline: false, load: 0 }
     }
 
+    fn regions(texts: &[&[String]]) -> Vec<Region> {
+        let n = texts.len();
+        compute(Texts { sides: texts, origin: None }, &vec![None; n], &key(n), None).unwrap().regions
+    }
+
     /// Between the regions all sides must hold the same lines, after any edit.
     #[test]
     fn regions_follow_edits() {
@@ -199,7 +259,7 @@ mod tests {
             fn all(t: &[Vec<String>]) -> Vec<&[String]> {
                 t.iter().map(|t| &t[..]).collect()
             }
-            let mut regions = compute(&all(&texts), &vec![None; n], &key(n), None).unwrap().regions;
+            let mut regions = regions(&all(&texts));
             for _ in 0..12 {
                 let p = rnd(n);
                 let at = rnd(texts[p].len() + 1);
@@ -235,7 +295,7 @@ mod tests {
     fn a_copied_change_is_gone_at_once() {
         let t = |s: &str| -> Vec<String> { s.split(' ').map(String::from).collect() };
         let (a, mut b) = (t("a b c d e"), t("a x y c d f"));
-        let mut r = compute(&[&a, &b], &[None, None], &key(2), None).unwrap().regions;
+        let mut r = regions(&[&a, &b]);
         assert_eq!(r.len(), 2);
         b.splice(1..3, ["b".to_string()]);
         follow(&mut r, &[&a, &b], 1, Change { at: 1, old: 2, new: 1 }, &[]);
@@ -247,7 +307,7 @@ mod tests {
         let a: Vec<String> = (0..30_000).map(|i| format!("line {i}")).collect();
         let mut b = a.clone();
         b[77] = "x".into();
-        let start = || Job::start(vec![a.clone(), b.clone()], vec![None, None], key(2), eframe::egui::Context::default());
+        let start = || Job::start(vec![a.clone(), b.clone()], None, vec![None, None], key(2), eframe::egui::Context::default());
         let (job, begun) = (start(), Instant::now());
         let out = loop {
             if let Some(r) = job.result() {
@@ -258,7 +318,7 @@ mod tests {
         };
         assert_eq!((out.regions.len(), out.colors[0].as_ref().unwrap().spans.len()), (1, 30_000));
         let stop = AtomicBool::new(true);
-        assert!(compute(&[&a, &b], &[None, None], &key(2), Some(&stop)).is_none());
+        assert!(compute(Texts { sides: &[&a, &b], origin: None }, &[None, None], &key(2), Some(&stop)).is_none());
         assert!(!at_once(&[&a, &b], None) && at_once(&[&a[..10], &b[..10]], None) && !at_once(&[&a[..10]], Some(PAUSE)));
     }
 }

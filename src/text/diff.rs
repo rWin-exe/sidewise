@@ -15,11 +15,22 @@ const MAX_SLIDE: usize = 200;
 /// Fewest words that make a block count as moved.
 const MIN_MOVED: usize = 6;
 
+/// What a newer text did to an older one. Of two texts the right one is newer.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
-    Modified,
-    OnlyLeft,
-    OnlyRight,
+    Changed,
+    New,
+    Missing,
+}
+
+impl Kind {
+    pub fn of(old: &Range<usize>, new: &Range<usize>) -> Kind {
+        match (old.is_empty(), new.is_empty()) {
+            (true, _) => Kind::New,
+            (_, true) => Kind::Missing,
+            _ => Kind::Changed,
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -343,15 +354,9 @@ pub fn compare(a: Side, b: Side, rules: &Rules, effort: &mut Effort) -> Diff {
     for (i, j, k) in runs {
         if i > pa || j > pb {
             let (ra, rb) = (pa..i, pb..j);
-            let kind = if ra.is_empty() {
-                Kind::OnlyRight
-            } else if rb.is_empty() {
-                Kind::OnlyLeft
-            } else {
-                Kind::Modified
-            };
+            let kind = Kind::of(&ra, &rb);
             let ignored = is_ignored((&a, &ka, &ra), (&b, &kb, &rb), rules);
-            if kind == Kind::Modified && !ignored {
+            if kind == Kind::Changed && !ignored {
                 out.pair((&a, &ra), (&b, &rb), rules, effort);
             }
             out.blocks.push(Block { kind, a: ra, b: rb, ignored, moved: false });
@@ -503,7 +508,7 @@ fn find_moved(blocks: &mut [Block], a: &Side, b: &Side, rules: &Rules) {
         (words >= MIN_MOVED).then_some(h)
     };
     let mut left: HashMap<u64, usize> = HashMap::new();
-    for (i, k) in blocks.iter().enumerate().filter(|(_, k)| k.kind == Kind::OnlyLeft && !k.ignored) {
+    for (i, k) in blocks.iter().enumerate().filter(|(_, k)| k.kind == Kind::Missing && !k.ignored) {
         if let Some(h) = key(a, &k.a) {
             left.insert(h, i);
         }
@@ -512,7 +517,7 @@ fn find_moved(blocks: &mut [Block], a: &Side, b: &Side, rules: &Rules) {
         return;
     }
     for j in 0..blocks.len() {
-        if blocks[j].kind == Kind::OnlyRight && !blocks[j].ignored {
+        if blocks[j].kind == Kind::New && !blocks[j].ignored {
             if let Some(i) = key(b, &blocks[j].b).and_then(|k| left.remove(&k)) {
                 blocks[i].moved = true;
                 blocks[j].moved = true;
@@ -525,22 +530,43 @@ fn find_moved(blocks: &mut [Block], a: &Side, b: &Side, rules: &Rules) {
 #[derive(Clone, Debug)]
 pub struct Region {
     pub r: [Range<usize>; 3],
-    pub kind: Kind,
     /// Which outer side differs from the middle (three texts only).
     pub changed: [bool; 2],
     pub conflict: bool,
     pub ignored: bool,
     pub moved: bool,
+    /// The merged text in the middle doesn't hold this change yet (three texts
+    /// only).
+    pub open: bool,
+}
+
+impl Region {
+    /// What happened between a pair of sides: 0 for the first two, 1 for the
+    /// last two of three texts.
+    ///
+    /// With three texts the outer ones are newer than the original in the middle.
+    /// Once their change was merged, or decided against, it is the other way
+    /// round: now the middle has something the outer side doesn't know.
+    pub fn kind(&self, pair: usize, three: bool) -> Kind {
+        let (mid, outer) = (&self.r[1], &self.r[pair * 2]);
+        if three && self.open { Kind::of(mid, outer) } else { Kind::of(outer, mid) }
+    }
+}
+
+/// Whether two ranges have something in common. An empty one stands between two
+/// lines and meets everything that reaches this place.
+pub fn meets(a: &Range<usize>, b: &Range<usize>) -> bool {
+    if a.is_empty() || b.is_empty() { a.start <= b.end && b.start <= a.end } else { a.start < b.end && b.start < a.end }
 }
 
 pub fn regions2(d: &Diff) -> Vec<Region> {
     let region = |b: &Block| Region {
         r: [b.a.clone(), b.b.clone(), 0..0],
-        kind: b.kind,
         changed: [true, false],
         conflict: false,
         ignored: b.ignored,
         moved: b.moved,
+        open: true,
     };
     d.blocks.iter().map(region).collect()
 }
@@ -583,10 +609,10 @@ pub fn regions3(left: &Diff, right: &Diff, l: &[String], r: &[String]) -> Vec<Re
         let rc = rb[j0..j].iter().any(|b| !b.ignored);
         out.push(Region {
             conflict: lc && rc && l[lr.clone()] != r[rr.clone()],
-            kind: Kind::Modified,
             changed: [lc, rc],
             ignored: !lc && !rc,
             moved: false,
+            open: lc || rc,
             r: [lr, c, rr],
         });
     }
@@ -669,8 +695,8 @@ mod tests {
         let r = Rules::default();
         let d = cmp("a\nb\nc\nd", "a\nc\nx\nd", &r).d;
         assert_eq!(d.blocks.len(), 2);
-        assert_eq!((d.blocks[0].kind, d.blocks[0].a.clone()), (Kind::OnlyLeft, 1..2));
-        assert_eq!((d.blocks[1].kind, d.blocks[1].b.clone()), (Kind::OnlyRight, 2..3));
+        assert_eq!((d.blocks[0].kind, d.blocks[0].a.clone()), (Kind::Missing, 1..2));
+        assert_eq!((d.blocks[1].kind, d.blocks[1].b.clone()), (Kind::New, 2..3));
         assert!(cmp("a\nb", "a\nb", &r).d.blocks.is_empty());
         assert_eq!(cmp("", "x", &r).d.blocks.len(), 1);
     }
@@ -763,6 +789,13 @@ mod tests {
         assert!(g[0].conflict);
         assert_eq!((g[1].conflict, g[1].changed, g[1].r[0].clone()), (false, [false, true], 3..4));
         assert_eq!((g[2].conflict, g[2].changed), (false, [true, true]));
+        // What an outer text adds to the original is new, and what it lacks is missing.
+        let (l, c, x) = (v("a\nadded\nb\nc"), v("a\nb\nc"), v("a\nb"));
+        let mut g = regions3(&plain(&l, &c), &plain(&c, &x), &l, &x);
+        assert_eq!((g[0].kind(0, true), g[1].kind(1, true)), (Kind::New, Kind::Missing));
+        // Afterwards the merged text is the newer one.
+        g.iter_mut().for_each(|r| r.open = false);
+        assert_eq!((g[0].kind(0, true), g[1].kind(1, true)), (Kind::Missing, Kind::New));
     }
 
     /// Random files: everything outside the blocks must be equal, in order.

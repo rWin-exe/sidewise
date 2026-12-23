@@ -110,25 +110,19 @@ pub fn html(r: &Report) -> String {
     s
 }
 
+/// The style of a changed line on side `p` of `n`, with the colors it has on screen.
 fn region_class(x: &Region, n: usize, p: usize) -> &'static str {
-    if n == 2 {
-        return match x.kind {
-            Kind::Modified => "m",
-            Kind::OnlyRight => "a",
-            Kind::OnlyLeft => "d",
-        };
-    }
-    // Both outer sides are compared towards the middle, as on screen.
-    let g = match p {
+    let pair = match p {
+        _ if n == 2 => 0,
         0 if !x.changed[0] => return "",
         2 if !x.changed[1] => return "",
         1 => !x.changed[0] as usize,
         _ => p / 2,
     };
-    match (x.r[g * 2].is_empty(), x.r[1].is_empty()) {
-        (true, _) => "a",
-        (_, true) => "d",
-        _ => "m",
+    match x.kind(pair, n == 3) {
+        Kind::Changed => "m",
+        Kind::New => "a",
+        Kind::Missing => "d",
     }
 }
 
