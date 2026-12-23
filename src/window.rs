@@ -80,7 +80,7 @@ impl Window<'_> {
         #[cfg(debug_assertions)]
         if std::mem::take(&mut self.robot.lose) {
             #[cfg(windows)]
-            self.card.iter().for_each(|c| c.device.destroy());
+            self.card.iter().for_each(|c| c.state.device.destroy());
             #[cfg(not(windows))]
             return false;
         }
@@ -96,26 +96,25 @@ impl Window<'_> {
 /// with it everything that isn't saved.
 #[cfg(windows)]
 struct Card {
-    device: wgpu::Device,
-    queue: wgpu::Queue,
+    state: eframe::egui_wgpu::RenderState,
     probe: wgpu::Buffer,
 }
 
 #[cfg(windows)]
 impl Card {
     fn new(cc: &CreationContext) -> Option<Card> {
-        let state = cc.wgpu_render_state.as_ref()?;
-        let (device, queue) = (state.device.clone(), state.queue.clone());
+        let state = cc.wgpu_render_state.clone()?;
         // One wrong frame is no reason to end the program either.
-        device.on_uncaptured_error(std::sync::Arc::new(|e| eprintln!("{e}")));
+        state.device.on_uncaptured_error(std::sync::Arc::new(|e| eprintln!("{e}")));
         let usage = wgpu::BufferUsages::COPY_DST;
-        let probe = device.create_buffer(&wgpu::BufferDescriptor { label: None, size: PROBE.get(), usage, mapped_at_creation: false });
-        Some(Card { device, queue, probe })
+        let probe =
+            state.device.create_buffer(&wgpu::BufferDescriptor { label: None, size: PROBE.get(), usage, mapped_at_creation: false });
+        Some(Card { state, probe })
     }
 
     /// Asks for memory in the way every frame does.
     fn works(&self) -> bool {
-        self.queue.write_buffer_with(&self.probe, 0, PROBE).is_some()
+        self.state.queue.write_buffer_with(&self.probe, 0, PROBE).is_some()
     }
 }
 

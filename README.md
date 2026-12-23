@@ -38,6 +38,9 @@ F1 shows all shortcuts inside the program.
     git config --global mergetool.sidewise.cmd 'sidewise --merge "$LOCAL" "$BASE" "$REMOTE" --result "$MERGED"'
     git config --global mergetool.sidewise.trustExitCode true
 
+On Windows enter these lines in Git Bash; the other command lines read the quotes in
+their own way.
+
 Where the system doesn't find it by its name, write the whole path instead of the
 first `sidewise` between the quotes:
 
@@ -71,17 +74,19 @@ there. To publish a new version:
 | `src/files` | the view of two or three files |
 | `src/folders` | the view of two folders, copying and bringing them in line |
 | `src/view.rs` | what every kind of comparison has to offer the window |
-| `src/app` | the window: menus, tabs, start page, options, dialogs |
+| `src/app` | what the window shows: menus, tabs, start page, options, dialogs |
+| `src/window.rs` | the window itself, and another one when the graphics card stops |
 | `src/widgets.rs`, `src/theme.rs` | buttons, fields and menus that all of them share, and their colors |
 | `src/command.rs` | everything the program can be told to do, and the keys for it |
 | `src/disk.rs` | the only place that changes files |
 | `src/settings.rs` | the options, and how several windows share them |
 | `src/robot.rs`, `src/testing.rs` | a mouse and keyboard for the tests; not part of the finished program |
+| `packaging` | what the packages hold; `packages.yml` in `.github/workflows` makes and tries them |
 
 A new kind of comparison implements `Comparison` from `src/view.rs` and gets a
 place in the enum `View` in `src/app.rs`; menus, tabs and closing work with it then.
 
-`cargo test` runs all tests, on Linux and on Windows. They only write below
+`cargo test` runs all tests, on all three systems. They only write below
 `target/test-files`. Some of them use random input, and can take longer to find
 more:
 

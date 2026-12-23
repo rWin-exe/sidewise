@@ -7,8 +7,9 @@ on:
   push:
     branches: ["**"]
     tags: ["v*"]
-    # Counts for branches only: packages are tried whenever something about them changes.
-    paths: ["packaging/**", "Cargo.*", "build.rs", ".cargo/**", ".github/workflows/packages.yml"]
+    # Counts for branches only: packages are tried whenever something about them changes,
+    # or about how the window opens.
+    paths: ["packaging/**", "Cargo.*", "build.rs", ".cargo/**", "src/window.rs", ".github/workflows/packages.yml"]
   workflow_dispatch:
 
 permissions:

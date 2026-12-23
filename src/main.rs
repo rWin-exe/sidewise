@@ -40,9 +40,14 @@ fn borrow_console() {
     unsafe { AttachConsole(PARENT) };
 }
 
-/// Ends the program before there is a window.
+/// Ends the program because there is no window.
 fn give_up(why: &str, code: i32) -> ! {
     eprintln!("{why}");
+    // After a start with the mouse, Windows has no place where this could be read.
+    #[cfg(windows)]
+    if std::os::windows::io::AsRawHandle::as_raw_handle(&std::io::stderr()).is_null() {
+        rfd::MessageDialog::new().set_level(rfd::MessageLevel::Error).set_title("Sidewise").set_description(why).show();
+    }
     std::process::exit(code)
 }
 
