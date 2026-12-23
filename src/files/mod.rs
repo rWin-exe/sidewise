@@ -1297,7 +1297,6 @@ impl FileView {
                 self.marks.borrow_mut().clear();
                 self.go = self.active.map(Go::Region);
                 *(if self.three() { &mut st.three } else { &mut st.two }) = l;
-                st.save();
             }
             Cmd::Outline => self.outline = !self.outline,
             Cmd::Activate(p) if p < self.panes.len() => {
@@ -1316,7 +1315,7 @@ impl FileView {
                 }
             }
             Cmd::Reveal => {
-                if let Some(Err(e)) = self.panes[f].doc.path.as_deref().map(crate::widgets::reveal) {
+                if let Some(Err(e)) = self.panes[f].doc.path.as_deref().map(|p| crate::widgets::reveal(ctx, p)) {
                     self.message = Some(Note::warn(e));
                 }
             }

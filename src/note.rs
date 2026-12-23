@@ -1,6 +1,19 @@
 //! Short messages for the person. Whoever writes one says whether something went
 //! wrong, so that nobody has to guess it from the words later.
 
+use std::sync::{Mutex, PoisonError};
+
+/// What work in the background has to say, until the window looks for it.
+static INBOX: Mutex<Vec<Note>> = Mutex::new(Vec::new());
+
+pub fn post(note: Note) {
+    INBOX.lock().unwrap_or_else(PoisonError::into_inner).push(note);
+}
+
+pub fn collect() -> Vec<Note> {
+    std::mem::take(&mut INBOX.lock().unwrap_or_else(PoisonError::into_inner))
+}
+
 #[derive(Clone, PartialEq, Debug)]
 pub struct Note {
     pub text: String,

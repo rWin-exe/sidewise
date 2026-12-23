@@ -108,6 +108,10 @@ impl App {
             i.events.retain(|e| !matches!(e, Event::Key { pressed: true, .. } | Event::Text(_) | Event::Copy));
             Some(key)
         });
+        // Whoever goes on with the mouse has forgotten about the first key.
+        if key.is_none() && ctx.input(|i| i.pointer.any_pressed()) {
+            return (self.first_key, self.toast) = (None, None);
+        }
         let Some(key) = key else { return ctx.request_repaint_after(PATIENCE) };
         (self.first_key, self.toast) = (None, None);
         match all.iter().find(|s| s.keys.logical_key == first && s.then == Some(key) && self.here(s.place)) {

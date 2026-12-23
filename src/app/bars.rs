@@ -87,7 +87,6 @@ impl App {
         // The menus change some settings themselves, while they ask the rest of
         // the program what is possible.
         let mut st = std::mem::take(&mut self.st);
-        let before = (st.rules.clone(), st.look, st.hide_same, st.hide_empty, st.show_size, st.show_date);
         let mut recent = None;
         let mut m = Menu { app: self, out: None };
         let (files, folders) = match self.front() {
@@ -326,9 +325,6 @@ impl App {
         });
         let out = m.out;
         self.st = st;
-        if before != (self.st.rules.clone(), self.st.look, self.st.hide_same, self.st.hide_empty, self.st.show_size, self.st.show_date) {
-            self.st.save();
-        }
         if let Some(r) = recent {
             self.open(&r);
         }
@@ -391,7 +387,6 @@ impl App {
 
     pub(super) fn toolbar(&mut self, ui: &mut Ui) -> Option<Cmd> {
         let mut st = std::mem::take(&mut self.st);
-        let before = (st.rules.clone(), st.hide_same, st.hide_empty);
         let (mut out, mut filters) = (None, false);
         let app: &App = self;
         // Without enough room the names give way to the icons.
@@ -525,9 +520,6 @@ impl App {
             });
         });
         self.st = st;
-        if before != (self.st.rules.clone(), self.st.hide_same, self.st.hide_empty) {
-            self.st.save();
-        }
         if filters {
             self.options = Some(options::Pages::filters(&self.st));
         }

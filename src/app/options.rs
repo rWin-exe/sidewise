@@ -268,9 +268,8 @@ impl App {
             Some(1) => {
                 // What was compared meanwhile stays, everything else is new.
                 let (was, new) = (std::mem::take(&mut self.st), &mut o.st);
-                (new.recent, new.past_files, new.past_folders, new.place) = (was.recent, was.past_files, was.past_folders, was.place);
+                (new.recent, new.past_files, new.past_folders) = (was.recent, was.past_files, was.past_folders);
                 self.st = o.st;
-                self.st.save();
             }
             Some(_) => {}
         }

@@ -13,7 +13,7 @@ use crate::icons::{self, Icon};
 use crate::note::{self, Note};
 use crate::picker::{self, Pick, Picking, Want};
 use crate::session::{self, Session, What};
-use crate::settings::{Layout, Place, Settings};
+use crate::settings::{Kept, Layout, Place, Settings};
 use crate::text::doc::Doc;
 use crate::theme;
 use crate::widgets::{self, spots, Tool};
@@ -120,7 +120,10 @@ pub struct App {
     /// The start page is in front of the open comparisons.
     home: bool,
     closed: Vec<What>,
-    pub st: Settings,
+    st: Settings,
+    kept: Kept,
+    /// How large the window is right now.
+    place: Option<Place>,
     toast: Option<(Note, Instant)>,
     asked: Option<(Picking, For, Instant)>,
     leaving: Option<Leaving>,
@@ -142,13 +145,15 @@ pub struct App {
 const MOST_CLOSED: usize = 20;
 
 impl App {
-    pub fn new(st: Settings) -> App {
+    pub fn new(kept: Kept) -> App {
         App {
             tabs: vec![],
             cur: 0,
             home: true,
             closed: vec![],
-            st,
+            st: kept.settings(),
+            kept,
+            place: None,
             toast: None,
             asked: None,
             leaving: None,
@@ -233,7 +238,9 @@ impl App {
 
     fn remember(&mut self, what: &What) {
         if what.paths().iter().any(Option::is_some) {
+            self.kept.refresh_lists(&mut self.st);
             self.st.remember(what.paths(), matches!(what, What::Folders(_)));
+            self.kept.save(&self.st);
         }
     }
 
@@ -289,7 +296,6 @@ impl App {
                 if self.compare(s.compare) && other {
                     self.say("The options saved with this comparison are in use now.");
                 }
-                self.st.save();
             }
             Err(e) => self.say(Note::warn(e)),
         }
@@ -362,7 +368,6 @@ impl App {
                     Cmd::Smaller => st.font_size = (st.font_size - 1.0).max(8.0),
                     _ => st.font_size = Settings::default().font_size,
                 }
-                st.save();
             }
             Cmd::ActivatePath(p) => {
                 let id = match self.front() {
@@ -569,8 +574,8 @@ impl App {
                 }
             }
         }
-        if let Some(t) = say {
-            self.say(t);
+        for n in say.into_iter().chain(note::collect()) {
+            self.say(n);
         }
         if !letters.is_empty() {
             theme::cover(ctx, letters.into_iter());
@@ -614,12 +619,20 @@ impl App {
         }
     }
 
-    /// Remembers how large the window is, for the next start.
+    /// Notes how large the window is, for the next start.
     fn note_place(&mut self, ctx: &Context) {
         let full = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
         let size = ctx.screen_rect().size();
-        let was = self.st.place.map_or([size.x, size.y], |p| p.size);
-        self.st.place = Some(Place { size: if full { was } else { [size.x, size.y] }, full });
+        let was = self.place.or(self.st.place).map_or([size.x, size.y], |p| p.size);
+        self.place = Some(Place { size: if full { was } else { [size.x, size.y] }, full });
+    }
+
+    /// The window is gone, and with it the program.
+    pub fn end(&mut self) {
+        self.kept.save(&self.st);
+        if let Some(p) = self.place {
+            self.kept.save_place(p);
+        }
     }
 
     /// Whether a dialog keeps everything behind it out of reach.
@@ -721,6 +734,8 @@ impl App {
             ctx.memory_mut(|m| m.request_focus(v.keys_id()));
         }
         self.field = keys::in_field(ctx);
+        // Settings may change in many places; here they are kept.
+        self.kept.save(&self.st);
         let title = self.front().map_or("Sidewise".into(), |v| format!("{}{} – Sidewise", if v.unsaved() { "• " } else { "" }, v.title()));
         if self.title != title {
             ctx.send_viewport_cmd(ViewportCommand::Title(title.clone()));

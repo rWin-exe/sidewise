@@ -600,18 +600,18 @@ impl FolderView {
                 ui.colored_label(theme::of(ui).soft, "Folders go with everything in them, also files your filters hide.");
                 widgets::answers(ui, &["Cancel", "Move to the trash"])
             }),
-            Ask::Rename { text, paths, both } => widgets::dialog(ctx, "Rename", 420.0, |ui| {
-                Self::name_field(ui, text, fresh);
+            Ask::Rename { text, paths, both, wrong } => widgets::dialog(ctx, "Rename", 420.0, |ui| {
+                Self::name_field(ui, text, fresh, wrong);
                 if paths.len() == 2 {
                     ui.add_space(4.0);
                     widgets::check(ui, both, "Rename it on both sides");
                 }
                 widgets::answers(ui, &["Cancel", "Rename"])
             }),
-            Ask::NewFolder { text, places, both } => widgets::dialog(ctx, "New folder", 420.0, |ui| {
+            Ask::NewFolder { text, places, both, wrong } => widgets::dialog(ctx, "New folder", 420.0, |ui| {
                 ui.colored_label(theme::of(ui).soft, format!("In {}", places[0].display()));
                 ui.add_space(4.0);
-                Self::name_field(ui, text, fresh);
+                Self::name_field(ui, text, fresh, wrong);
                 if places.len() == 2 {
                     ui.add_space(4.0);
                     widgets::check(ui, both, "Create it on both sides");
@@ -649,7 +649,8 @@ impl FolderView {
         }
     }
 
-    fn name_field(ui: &mut Ui, text: &mut String, fresh: bool) {
+    /// The field for a name, and below it why the last one couldn't be used.
+    fn name_field(ui: &mut Ui, text: &mut String, fresh: bool, wrong: &Option<String>) {
         let id = ui.id().with("name");
         let field = ui.add(TextEdit::singleline(text).id(id).desired_width(f32::INFINITY));
         spots::note("name", field.rect);
@@ -661,6 +662,11 @@ impl FolderView {
             let end = egui::text::CCursor::new(text[..stem].chars().count());
             state.cursor.set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(0), end)));
             state.store(ui.ctx(), id);
+        }
+        if let Some(why) = wrong {
+            ui.add_space(2.0);
+            ui.add(egui::Label::new(RichText::new(why).color(theme::of(ui).danger)).wrap());
+            spots::note("what is wrong", ui.min_rect());
         }
     }
 
@@ -687,24 +693,24 @@ impl FolderView {
             }
             Ask::Trash { paths } => self.start(ctx, "Moving to the trash", true, move |tx, prog| drop(tx.send(News::Done(work::throw_away(&paths, prog))))),
             Ask::Failed(_) => {}
-            Ask::Rename { text, mut paths, both } => {
-                if !both {
-                    paths.truncate(1);
+            Ask::Rename { text, paths, both, .. } => {
+                if let Err(e) = work::rename(&paths[..if both { paths.len() } else { 1 }], text.trim()) {
+                    // The person can correct the name right there.
+                    self.fresh = true;
+                    self.ask = Some(Ask::Rename { text, paths, both, wrong: Some(e) });
+                    return;
                 }
-                match work::rename(&paths, text.trim()) {
-                    Ok(()) => self.message = Some(format!("Renamed to “{}”.", text.trim()).into()),
-                    Err(e) => self.message = Some(Note::warn(e)),
-                }
+                self.message = Some(format!("Renamed to “{}”.", text.trim()).into());
                 self.rescan(ctx, st, None);
             }
-            Ask::NewFolder { text, mut places, both } => {
+            Ask::NewFolder { text, places, both, .. } => {
                 let name = text.trim().to_string();
-                if !both {
-                    places.truncate(1);
+                if let Err(e) = work::new_folders(&places[..if both { places.len() } else { 1 }], &name) {
+                    self.fresh = true;
+                    self.ask = Some(Ask::NewFolder { text, places, both, wrong: Some(e) });
+                    return;
                 }
-                let make = |p: &PathBuf| disk::create_folder(&p.join(&name), false);
-                let done = if work::good_name(&name) { places.iter().try_for_each(make) } else { Err(format!("“{name}” can't be used as a name.")) };
-                self.message = Some(note::of(done.map(|_| format!("Created “{name}”."))));
+                self.message = Some(format!("Created “{name}”.").into());
                 let mut above = self.cursor;
                 while above != 0 {
                     self.open.insert(self.tree.items[above].rel.clone());

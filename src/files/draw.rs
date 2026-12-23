@@ -273,7 +273,6 @@ impl FileView {
             if !(0.92..1.08).contains(&self.zoom) {
                 st.font_size = (st.font_size + if self.zoom > 1.0 { 1.0 } else { -1.0 }).clamp(8.0, 32.0);
                 self.zoom = 1.0;
-                st.save();
             }
             return;
         }

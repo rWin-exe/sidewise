@@ -4,6 +4,7 @@ use std::fs::{File, Metadata};
 use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
 
 /// The tests may only touch files in a folder of their own.
 fn guard(_p: &Path) {
@@ -39,7 +40,12 @@ pub fn write(path: &Path, bytes: &[u8], keep_old: bool) -> io::Result<()> {
     })();
     let done = match (whole, &old) {
         (Ok(_), None) => std::fs::rename(&near, path),
-        (Ok(new), Some(old)) if can_swap(old, &new) => std::fs::set_permissions(&near, old.permissions()).and_then(|_| std::fs::rename(&near, path)),
+        (Ok(new), Some(old)) if can_swap(old, &new) => match swap(&near, path, old) {
+            // Windows can fail half way: the old file is gone, the new one isn't there yet.
+            Err(_) if !path.exists() => std::fs::rename(&near, path),
+            Err(_) => refill(path, bytes),
+            ok => ok,
+        },
         // Another owner or a shared file: only its contents may change.
         (Ok(_), Some(_)) => refill(path, bytes),
         // The folder may forbid new files while the file itself is writable.
@@ -52,8 +58,8 @@ pub fn write(path: &Path, bytes: &[u8], keep_old: bool) -> io::Result<()> {
     done
 }
 
-/// Changes what is in a file but not the file itself. If that fails half way,
-/// the old contents come back.
+/// Changes what is in a file but not the file itself: the way out when it can't
+/// be replaced as a whole. If that fails half way, the old contents come back.
 fn refill(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let old = std::fs::read(path)?;
     std::fs::write(path, bytes).inspect_err(|_| {
@@ -67,9 +73,37 @@ fn can_swap(old: &Metadata, new: &Metadata) -> bool {
     old.nlink() == 1 && (old.uid(), old.gid()) == (new.uid(), new.gid())
 }
 
-#[cfg(not(unix))]
+/// Puts a finished file in the place of an old one.
+#[cfg(unix)]
+fn swap(new: &Path, old: &Path, was: &Metadata) -> io::Result<()> {
+    std::fs::set_permissions(new, was.permissions())?;
+    std::fs::rename(new, old)
+}
+
+#[cfg(windows)]
 fn can_swap(_: &Metadata, _: &Metadata) -> bool {
-    false
+    true
+}
+
+/// Puts a finished file in the place of an old one, which passes on its rights,
+/// its attributes and the date it was created. A plain rename would lose them.
+#[cfg(windows)]
+fn swap(new: &Path, old: &Path, _: &Metadata) -> io::Result<()> {
+    use std::ffi::c_void;
+    use std::os::windows::ffi::OsStrExt;
+    use std::ptr::null;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn ReplaceFileW(old: *const u16, new: *const u16, backup: *const u16, flags: u32, _: *const c_void, _: *const c_void) -> i32;
+    }
+    let wide = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<u16>>();
+    let (old, new) = (wide(old), wide(new));
+    // Safety: both names end with a zero and live until the call is over; all
+    // other arguments may be left out.
+    match unsafe { ReplaceFileW(old.as_ptr(), new.as_ptr(), null(), 0, null(), null()) } {
+        0 => Err(io::Error::last_os_error()),
+        _ => Ok(()),
+    }
 }
 
 /// Copies a file with its date. The new one is complete before the old one goes.
@@ -127,12 +161,29 @@ pub fn rename(old: &Path, new: &Path) -> Result<(), String> {
     std::fs::rename(old, new).map_err(|e| format!("Can't rename {}: {e}", old.display()))
 }
 
+/// Pages for the browser older than this are not needed any more.
+const OLD_PAGE: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Removes the pages of earlier days. They hold what was compared, and nobody
+/// else takes them away.
+pub fn remove_old_pages(dir: &Path) {
+    let ours = |n: &str| n.strip_prefix("sidewise-").and_then(|n| n.strip_suffix(".html")).is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit() || b == b'-'));
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let old = || e.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|t| t > OLD_PAGE));
+        if e.file_name().to_str().is_some_and(ours) && old() {
+            guard(&e.path());
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+}
+
 /// Puts a page for the browser where only this person can read it.
 pub fn page(html: &str) -> io::Result<PathBuf> {
     #[cfg(not(test))]
     let dir = std::env::temp_dir();
     #[cfg(test)]
     let dir = tests::folder("pages");
+    remove_old_pages(&dir);
     let mut how = File::options();
     how.write(true).create_new(true);
     #[cfg(unix)]
@@ -212,6 +263,34 @@ pub mod tests {
     fn pages_never_replace_each_other() {
         let (a, b) = (page("one").unwrap(), page("two").unwrap());
         assert_eq!((read(a), read(b)), ("one".into(), "two".into()));
+    }
+
+    #[test]
+    fn old_pages_go_away() {
+        let dir = folder("old pages");
+        let names = ["sidewise-12-0.html", "sidewise-12-1.html", "sidewise-notes.html", "other.html"];
+        for (n, name) in names.iter().enumerate() {
+            put(dir.join(name), "x");
+            let age = if n == 1 { Duration::ZERO } else { OLD_PAGE * 2 };
+            File::options().write(true).open(dir.join(name)).unwrap().set_modified(std::time::SystemTime::now() - age).unwrap();
+        }
+        remove_old_pages(&dir);
+        assert_eq!(names.map(|n| dir.join(n).exists()), [false, true, true, true]);
+    }
+
+    /// A file that is saved stays the same file: its date of creation, for one.
+    #[test]
+    fn saving_replaces_the_whole_file() {
+        let f = folder("whole").join("a file.txt");
+        put(f.clone(), "old");
+        let born = std::fs::metadata(&f).unwrap().created();
+        std::thread::sleep(Duration::from_millis(30));
+        write(&f, b"new", true).unwrap();
+        assert_eq!((read(&f).as_str(), read(f.with_file_name("a file.txt.bak")).as_str()), ("new", "old"));
+        if cfg!(windows) {
+            assert_eq!(std::fs::metadata(&f).unwrap().created().unwrap(), born.unwrap());
+        }
+        assert_eq!(std::fs::read_dir(f.parent().unwrap()).unwrap().count(), 2);
     }
 
     #[test]

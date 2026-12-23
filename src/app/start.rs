@@ -138,11 +138,9 @@ impl App {
             self.open(&paths);
         }
         if let Some(which) = forget {
-            match which {
-                Some(n) => drop(self.st.recent.remove(n)),
-                None => self.st.recent.clear(),
-            }
-            self.st.save();
+            let gone = which.map(|n| self.st.recent[n].clone());
+            self.kept.refresh_lists(&mut self.st);
+            self.st.recent.retain(|r| gone.as_ref().is_some_and(|g| r != g));
         }
         out
     }

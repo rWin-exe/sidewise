@@ -1,6 +1,7 @@
 //! What the person can change, and where it is kept.
 use crate::text::diff::{Kind, Rules};
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use std::path::PathBuf;
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -138,9 +139,8 @@ pub struct Settings {
     /// The paths used on each side, newest first.
     pub past_files: [Vec<PathBuf>; 3],
     pub past_folders: [Vec<PathBuf>; 2],
+    /// How the window was when the program ended last.
     pub place: Option<Place>,
-    #[serde(skip)]
-    pub keep: bool,
 }
 
 impl Default for Settings {
@@ -174,7 +174,6 @@ impl Default for Settings {
             past_files: Default::default(),
             past_folders: Default::default(),
             place: None,
-            keep: true,
         }
     }
 }
@@ -192,11 +191,6 @@ fn file() -> Option<PathBuf> {
 }
 
 impl Settings {
-    pub fn load() -> Settings {
-        let read = file().and_then(|f| std::fs::read_to_string(f).ok());
-        read.map_or_else(Settings::default, |t| Settings::read(&t))
-    }
-
     fn read(text: &str) -> Settings {
         let mut s: Settings = serde_json::from_str(text).unwrap_or_else(|_| Settings::parts(text));
         if std::mem::take(&mut s.dark) && s.look == Look::System {
@@ -206,17 +200,16 @@ impl Settings {
         s.tab_size = s.tab_size.clamp(1, 16);
         s.recent.retain(|r| !r.is_empty());
         s.recent.truncate(MOST_RECENT);
-        s.keep = true;
         s
     }
 
     /// Takes over each value that can be understood on its own, so that a single
     /// broken one doesn't cost all the others.
     fn parts(text: &str) -> Settings {
-        let mut good = serde_json::Map::new();
-        if let Ok(serde_json::Value::Object(all)) = serde_json::from_str(text) {
+        let mut good = Map::new();
+        if let Ok(Value::Object(all)) = serde_json::from_str(text) {
             for (k, v) in all {
-                let one = serde_json::Map::from_iter([(k.clone(), v.clone())]);
+                let one = Map::from_iter([(k.clone(), v.clone())]);
                 if serde_json::from_value::<Settings>(one.into()).is_ok() {
                     good.insert(k, v);
                 }
@@ -225,19 +218,12 @@ impl Settings {
         serde_json::from_value(good.into()).unwrap_or_default()
     }
 
-    pub fn save(&self) {
-        if !self.keep || cfg!(test) {
-            return;
-        }
-        if let (Some(f), Ok(t)) = (file(), serde_json::to_string_pretty(self)) {
-            // Losing a preference is no reason to disturb the person.
-            let _ = f.parent().map(std::fs::create_dir_all);
-            let _ = crate::disk::write(&f, t.as_bytes(), false);
-        }
-    }
-
     /// Notes what is compared now, for the start page and the lists of paths.
     pub fn remember(&mut self, paths: &[Option<PathBuf>], folders: bool) {
+        // A name that is no proper text can't be written into the settings.
+        if paths.iter().flatten().any(|p| p.to_str().is_none()) {
+            return;
+        }
         let past = if folders { &mut self.past_folders[..] } else { &mut self.past_files[..] };
         for (list, p) in past.iter_mut().zip(paths) {
             if let Some(p) = p {
@@ -251,13 +237,82 @@ impl Settings {
             self.recent.insert(0, all);
             self.recent.truncate(MOST_RECENT);
         }
-        self.save();
     }
 
-    /// Keeps the place of the window without touching what another window saved.
-    pub fn save_place(&self) {
-        if self.keep && !cfg!(test) {
-            Settings { place: self.place, ..Settings::load() }.save();
+    /// Each setting under its name.
+    fn fields(&self) -> Map<String, Value> {
+        match serde_json::to_value(self) {
+            Ok(Value::Object(all)) => all,
+            _ => Map::new(),
+        }
+    }
+}
+
+/// The settings on disk. Several windows share them, and Git opens one for every
+/// file. So each window writes only what was changed in it, and everything else
+/// stays as the others saved it.
+pub struct Kept {
+    /// None if nothing shall be kept.
+    file: Option<PathBuf>,
+    /// The settings as this window read or wrote them last.
+    seen: Settings,
+}
+
+impl Kept {
+    /// The settings of this person. Without `write` they are only read.
+    pub fn open(write: bool) -> Kept {
+        let mut kept = Kept::at(file());
+        kept.file.take_if(|_| !write);
+        kept
+    }
+
+    pub fn at(file: Option<PathBuf>) -> Kept {
+        let text = file.as_ref().and_then(|f| std::fs::read_to_string(f).ok());
+        Kept { file, seen: text.map_or_else(Settings::default, |t| Settings::read(&t)) }
+    }
+
+    pub fn settings(&self) -> Settings {
+        self.seen.clone()
+    }
+
+    /// Writes what was changed since the last time, if anything was.
+    pub fn save(&mut self, st: &Settings) {
+        if *st == self.seen {
+            return;
+        }
+        let (was, now) = (self.seen.fields(), st.fields());
+        self.write(now.into_iter().filter(|(k, v)| was.get(k) != Some(v)).collect());
+        self.seen = st.clone();
+    }
+
+    /// Notes how the window was in the end.
+    pub fn save_place(&mut self, place: Place) {
+        self.write(Settings { place: Some(place), ..Settings::default() }.fields().into_iter().filter(|(k, _)| k == "place").collect());
+    }
+
+    fn write(&self, changed: Map<String, Value>) {
+        let Some(file) = &self.file else { return };
+        let mut all = match std::fs::read_to_string(file).map(|t| serde_json::from_str(&t)) {
+            Ok(Ok(Value::Object(all))) => all,
+            _ => self.seen.fields(),
+        };
+        all.extend(changed);
+        // It is part of "look" now, and would win over it the next time.
+        all.remove("dark");
+        // Losing a preference is no reason to disturb the person.
+        if let Ok(text) = serde_json::to_string_pretty(&all) {
+            let _ = file.parent().map(std::fs::create_dir_all);
+            let _ = crate::disk::write(file, text.as_bytes(), false);
+        }
+    }
+
+    /// Takes over the lists of paths as other windows left them, before
+    /// something is added to them or taken away.
+    pub fn refresh_lists(&mut self, st: &mut Settings) {
+        let Some(text) = self.file.as_ref().and_then(|f| std::fs::read_to_string(f).ok()) else { return };
+        let disk = Settings::read(&text);
+        for s in [st, &mut self.seen] {
+            (s.recent, s.past_files, s.past_folders) = (disk.recent.clone(), disk.past_files.clone(), disk.past_folders.clone());
         }
     }
 }
@@ -287,5 +342,55 @@ mod tests {
         s.remember(&[Some("/b".into()), None], true);
         assert_eq!((s.recent.len(), s.past_folders[0].len(), s.past_folders[1].len()), (MOST_RECENT, 1, 0));
         assert!(Settings::read(&serde_json::to_string(&s).unwrap()) == s);
+    }
+
+    #[test]
+    fn windows_leave_each_others_settings_alone() {
+        let file = crate::disk::tests::folder("settings").join("deeper/settings.json");
+        let open = || {
+            let kept = Kept::at(Some(file.clone()));
+            let st = kept.settings();
+            (kept, st)
+        };
+        let ((mut one, mut a), (mut two, mut b)) = (open(), open());
+        a.wrap = true;
+        one.save(&a);
+        // The second window still has the old value, but nobody changed it there.
+        b.show_spaces = true;
+        two.save(&b);
+        two.save_place(Place { size: [800.0, 600.0], full: true });
+        let (_, st) = open();
+        assert!(st.wrap && st.show_spaces && st.place.unwrap().full && st.sync_scroll);
+        // Both windows add to the same list.
+        let add = |kept: &mut Kept, st: &mut Settings, name: &str| {
+            kept.refresh_lists(st);
+            st.remember(&[Some(name.into()), Some("/x".into())], false);
+            kept.save(st);
+        };
+        add(&mut one, &mut a, "/a");
+        add(&mut two, &mut b, "/b");
+        add(&mut one, &mut a, "/c");
+        let (_, st) = open();
+        assert_eq!(st.recent.iter().map(|r| r[0].to_str().unwrap()).collect::<Vec<_>>(), ["/c", "/b", "/a"]);
+        assert!(st.wrap && st.show_spaces);
+        // What this version doesn't know is none of its business, and an old name is.
+        std::fs::write(&file, "{\"dark\":true,\"from_the_future\":[1]}").unwrap();
+        a.look = Look::System;
+        a.tab_size = 7;
+        one.save(&a);
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains("from_the_future") && !text.contains("dark") && open().1.tab_size == 7);
+        // Nothing is written where nothing shall be kept.
+        assert!(Kept::at(None).file.is_none());
+    }
+
+    /// One strange name must not keep all settings from being saved.
+    #[cfg(unix)]
+    #[test]
+    fn names_that_are_no_text_are_not_remembered() {
+        use std::os::unix::ffi::OsStrExt;
+        let mut s = Settings::default();
+        s.remember(&[Some(std::ffi::OsStr::from_bytes(b"/gr\xfcn").into()), Some("/b".into())], false);
+        assert!(s.recent.is_empty() && serde_json::to_string(&s).is_ok());
     }
 }

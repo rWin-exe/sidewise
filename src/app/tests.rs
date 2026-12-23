@@ -32,7 +32,7 @@ impl Desk {
         theme::begin(&ctx);
         let mut d = Desk {
             ctx,
-            app: App::new(Settings::default()),
+            app: App::new(Kept::at(None)),
             robot: Robot::default(),
             time: 0.0,
             size: [1280.0, 800.0],
@@ -425,6 +425,9 @@ fn shortcuts_with_two_keys() {
     assert_eq!(d.message(), "Ctrl+E was pressed. Now press S or W.");
     d.go("key X");
     assert!(d.message().contains("means nothing here") && d.text(0) == "one");
+    d.go("key Ctrl+E; click line 0 1 @ 0 5; type s");
+    assert!(d.message().is_empty() && d.text(0) == "sone");
+    d.go("key Ctrl+Z");
     d.next_answer(Some(&f[1]));
     d.go("key Ctrl+O; key 1");
     assert_eq!((d.text(0).as_str(), d.view().focus), ("two", 0));
@@ -479,8 +482,11 @@ fn changing_folders() {
     // Renaming proposes the name without its ending.
     d.go("click 0 same.txt; key F2; type equal; key Enter");
     assert!(l.join("equal.txt").exists() && r.join("equal.txt").exists() && !l.join("same.txt").exists());
-    d.go("click 0 equal.txt; key F2; key Ctrl+A; type sub; click Rename it on both sides; key Enter");
-    assert!(d.message().contains("already exists") && l.join("equal.txt").exists());
+    d.go("click 0 equal.txt; key F2; key Ctrl+A; type sub; key Enter; wait 2");
+    assert!(d.sees("what is wrong") && l.join("equal.txt").exists());
+    // The dialog stays, so that the name can be corrected at once.
+    d.go("key Ctrl+A; type better.txt; click Rename it on both sides; key Enter");
+    assert!(l.join("better.txt").exists() && r.join("equal.txt").exists());
     d.go("click 0 sub; click menu Edit; click New folder…; type inner; click Create it on both sides; key Enter");
     assert!(l.join("sub/inner").is_dir() && r.join("sub/inner").is_dir());
     d.go("click 1 gone.txt; key Delete; wait 3; key Escape");

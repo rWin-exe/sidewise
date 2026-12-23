@@ -6,7 +6,6 @@ mod scan;
 mod work;
 
 use crate::command::Cmd;
-use crate::disk;
 use crate::note::{self, Note};
 use crate::picker::{Pick, Want};
 use crate::settings::{FolderRules, Settings};
@@ -49,8 +48,8 @@ enum Ask {
     Work { plan: Plan, title: &'static str, into: PathBuf, yes: &'static str },
     CopyTo { side: usize, chosen: Vec<usize>, target: String, keep: Keep },
     Trash { paths: Vec<PathBuf> },
-    Rename { text: String, paths: Vec<PathBuf>, both: bool },
-    NewFolder { text: String, places: Vec<PathBuf>, both: bool },
+    Rename { text: String, paths: Vec<PathBuf>, both: bool, wrong: Option<String> },
+    NewFolder { text: String, places: Vec<PathBuf>, both: bool, wrong: Option<String> },
     /// Nothing to decide: an action worked only in part.
     Failed(Done),
 }
@@ -717,7 +716,7 @@ impl FolderView {
                 self.message = Some("Path copied.".into());
             }
             Cmd::Reveal => {
-                if let Err(e) = crate::widgets::reveal(&self.here()) {
+                if let Err(e) = crate::widgets::reveal(ctx, &self.here()) {
                     self.message = Some(Note::warn(e));
                 }
             }
@@ -731,7 +730,7 @@ impl FolderView {
                 if let (Some(i), 1) = (all.first().copied(), all.len()) {
                     let side = if self.picked[self.side].is_empty() { 1 - self.side } else { self.side };
                     let paths = [side, 1 - side].into_iter().filter_map(|s| self.tree.path(&self.roots, s, i)).collect();
-                    self.ask = Some(Ask::Rename { text: self.tree.items[i].name.clone(), paths, both: true });
+                    self.ask = Some(Ask::Rename { text: self.tree.items[i].name.clone(), paths, both: true, wrong: None });
                 } else {
                     self.message = Some("Select one item to rename.".into());
                 }
@@ -743,7 +742,7 @@ impl FolderView {
                     base = items[base].parent;
                 }
                 let places = [side, 1 - side].into_iter().filter_map(|s| self.tree.path(&self.roots, s, base)).collect();
-                self.ask = Some(Ask::NewFolder { text: "New folder".into(), places, both: false });
+                self.ask = Some(Ask::NewFolder { text: "New folder".into(), places, both: false, wrong: None });
             }
             Cmd::Report => {
                 let pick = Pick::new(Want::Save, "Save the report").near(Some(&self.roots[0])).named("folders.html".into(), ("Web page", "html"));

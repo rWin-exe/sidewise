@@ -57,32 +57,61 @@ impl eframe::App for Running {
     }
 
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
-        self.app.st.save_place();
+        self.app.end();
     }
 }
 
+/// A program with a window has no console of its own on Windows. For what is
+/// printed it borrows the one it was started from, if there is one.
+#[cfg(windows)]
+fn borrow_console() {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn AttachConsole(process: u32) -> i32;
+    }
+    const PARENT: u32 = u32::MAX;
+    // Safety: takes a plain number, and failing has no consequences.
+    unsafe { AttachConsole(PARENT) };
+}
+
+/// Ends the program before there is a window.
+fn give_up(why: &str, code: i32) -> ! {
+    eprintln!("{why}");
+    std::process::exit(code)
+}
+
 fn main() {
+    #[cfg(windows)]
+    borrow_console();
     let args = match args::read(std::env::args_os().skip(1)) {
         Ok(a) => a,
-        Err(e) => {
-            eprintln!("{e}");
-            std::process::exit(2);
-        }
+        Err(e) => give_up(&e, 2),
     };
     if let Some(t) = args.say {
         print!("{t}");
         return;
     }
     let taking = args.shot.is_some();
-    let mut st = settings::Settings::load();
-    st.keep = !taking;
+    let kept = settings::Kept::open(!taking);
+    let place = kept.settings().place;
+    let mut app = app::App::new(kept);
+    // The other program waits for an answer, so nothing must keep it from one.
+    if let (Some([mine, base, theirs]), Some(result)) = (&args.merge, &args.result) {
+        app.merge_tool([mine, base, theirs], result).unwrap_or_else(|e| give_up(&e, 2));
+    } else if let Some(three) = args.example {
+        app.example(three);
+    } else {
+        app.open(&args.paths);
+    }
+    app.name_sides(&args.titles);
+    std::thread::spawn(|| disk::remove_old_pages(&std::env::temp_dir()));
     let mut view = ViewportBuilder::default()
         .with_title("Sidewise")
         .with_app_id("sidewise")
         .with_icon(icons::window_icon())
         .with_inner_size([1280.0, 800.0])
         .with_min_inner_size([760.0, 460.0]);
-    if let Some(p) = st.place.filter(|_| !taking) {
+    if let Some(p) = place.filter(|_| !taking) {
         view = view.with_inner_size(p.size.map(|s| s.clamp(460.0, 8000.0))).with_maximized(p.full);
     }
     #[cfg(debug_assertions)]
@@ -127,15 +156,6 @@ fn main() {
                 use winit::raw_window_handle::HasWindowHandle;
                 let _ = cc.window_handle().ok().and_then(|w| desktop::stay_behind(w.as_raw()));
             }
-            let mut app = app::App::new(st);
-            if let (Some([mine, base, theirs]), Some(result)) = (&args.merge, &args.result) {
-                app.merge_tool([mine, base, theirs], result)?;
-            } else if let Some(three) = args.example {
-                app.example(three);
-            } else {
-                app.open(&args.paths);
-            }
-            app.name_sides(&args.titles);
             #[cfg(debug_assertions)]
             let mut robot = robot::Robot::default();
             #[cfg(debug_assertions)]
@@ -150,8 +170,7 @@ fn main() {
         }),
     );
     if let Err(e) = run {
-        eprintln!("The window can't be opened: {e}");
-        std::process::exit(3);
+        give_up(&format!("The window can't be opened: {e}"), 3);
     }
     std::process::exit(code.load(Ordering::Relaxed));
 }

@@ -1,5 +1,7 @@
 //! Buttons, dialogs and notices shared by the whole program.
 use crate::icons::{self, Icon};
+#[cfg(not(any(windows, target_os = "macos")))]
+use crate::note::{self, Note};
 use crate::theme;
 use eframe::egui::{
     self, pos2, vec2, Align2, Area, Color32, Context, Frame, Id, Key, Margin, Modifiers, Order, PopupCloseBehavior, Rect, Response, RichText, Rounding,
@@ -303,19 +305,42 @@ pub fn open_outside(p: &Path) -> Result<(), String> {
 }
 
 /// Shows a file in the desktop's file manager.
-pub fn reveal(p: &Path) -> Result<(), String> {
+pub fn reveal(ctx: &Context, p: &Path) -> Result<(), String> {
     if cfg!(test) || p.is_dir() {
         return open_outside(p);
     }
-    if cfg!(windows) {
-        let mut arg = std::ffi::OsString::from("/select,");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // Explorer reads this by itself and wants quotes around the path alone.
+        let mut arg = std::ffi::OsString::from("/select,\"");
         arg.push(p);
-        return launch(std::process::Command::new("explorer").arg(arg));
+        arg.push("\"");
+        launch(std::process::Command::new("explorer").raw_arg(arg))
     }
-    if cfg!(target_os = "macos") {
-        return launch(std::process::Command::new("open").arg("-R").arg(p));
+    #[cfg(target_os = "macos")]
+    {
+        launch(std::process::Command::new("open").arg("-R").arg(p))
     }
-    // Most Linux file managers can select a file; if not, its folder is opened.
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        // The answer may take a few seconds, and the window must not wait for it.
+        let (ctx, p) = (ctx.clone(), p.to_path_buf());
+        std::thread::spawn(move || {
+            if !select_in_file_manager(&p) {
+                if let Err(e) = open_outside(p.parent().unwrap_or(&p)) {
+                    note::post(Note::warn(e));
+                    ctx.request_repaint();
+                }
+            }
+        });
+        Ok(())
+    }
+}
+
+/// Most Linux file managers can select a file. Tells whether that worked.
+#[cfg(not(any(windows, target_os = "macos")))]
+fn select_in_file_manager(p: &Path) -> bool {
     let letter = |b: &u8| if b.is_ascii_alphanumeric() || b"/._-~".contains(b) { (*b as char).to_string() } else { format!("%{b:02X}") };
     let uri: String = p.as_os_str().as_encoded_bytes().iter().map(letter).collect();
     let asked = std::process::Command::new("gdbus")
@@ -326,10 +351,7 @@ pub fn reveal(p: &Path) -> Result<(), String> {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .status();
-    if asked.is_ok_and(|s| s.success()) {
-        return Ok(());
-    }
-    open_outside(p.parent().unwrap_or(p))
+    asked.is_ok_and(|s| s.success())
 }
 
 fn launch(c: &mut std::process::Command) -> Result<(), String> {
@@ -343,7 +365,7 @@ fn launch(c: &mut std::process::Command) -> Result<(), String> {
             std::thread::spawn(move || child.wait());
             Ok(())
         }
-        Err(e) => Err(format!("Couldn't open it: {e}")),
+        Err(e) => Err(format!("Can't start {}: {e}", c.get_program().display())),
     }
 }
 

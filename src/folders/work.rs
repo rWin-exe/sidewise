@@ -207,11 +207,24 @@ pub fn good_name(n: &str) -> bool {
     !n.trim().is_empty() && n != "." && n != ".." && !n.contains(bad)
 }
 
+fn check_name(name: &str) -> Result<(), String> {
+    if good_name(name) { Ok(()) } else { Err(format!("“{name}” can't be used as a name.")) }
+}
+
+/// Creates a folder of the same name in each of these places, or in none of them
+/// if the name is taken somewhere.
+pub fn new_folders(places: &[PathBuf], name: &str) -> Result<(), String> {
+    check_name(name)?;
+    let all: Vec<PathBuf> = places.iter().map(|p| p.join(name)).collect();
+    if all.iter().any(|p| p.symlink_metadata().is_ok()) {
+        return Err(format!("“{name}” already exists."));
+    }
+    all.iter().try_for_each(|p| disk::create_folder(p, false))
+}
+
 /// Gives items another name, or none of them if one name is taken.
 pub fn rename(paths: &[PathBuf], name: &str) -> Result<(), String> {
-    if !good_name(name) {
-        return Err(format!("“{name}” can't be used as a name."));
-    }
+    check_name(name)?;
     let paths: Vec<&PathBuf> = paths.iter().filter(|p| p.file_name() != Some(name.as_ref())).collect();
     for old in &paths {
         // Where the case of letters doesn't matter, "a" may become "A": there is
@@ -365,6 +378,11 @@ mod tests {
         rename(&[dir.join("a.txt")], "a.txt").unwrap();
         rename(&[dir.join("a.txt")], "A.txt").unwrap();
         assert!(dir.join("A.txt").exists());
+        // Both or none.
+        let sides = [folder("names"), folder("names")];
+        new_folders(&sides[1..], "new").unwrap();
+        assert!(new_folders(&sides, "new").is_err() && !sides[0].join("new").exists());
+        assert!(new_folders(&sides, "a/b").is_err() && new_folders(&sides, "other").is_ok() && sides[1].join("other").is_dir());
         // On Linux these are two files, and none of them may get lost.
         #[cfg(target_os = "linux")]
         {
