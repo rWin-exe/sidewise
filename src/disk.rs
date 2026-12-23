@@ -77,7 +77,46 @@ fn can_swap(old: &Metadata, new: &Metadata) -> bool {
 #[cfg(unix)]
 fn swap(new: &Path, old: &Path, was: &Metadata) -> io::Result<()> {
     std::fs::set_permissions(new, was.permissions())?;
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pass_on_notes(old, new)?;
     std::fs::rename(new, old)
+}
+
+/// Gives a file the notes of another one: the rights of single people and what
+/// other programs keep there. It loses those that it got from its folder.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn pass_on_notes(from: &Path, to: &Path) -> io::Result<()> {
+    use rustix::fs::{XattrFlags, removexattr, setxattr};
+    let (want, have) = (notes(from)?, notes(to)?);
+    for (name, value) in want.iter().filter(|(name, value)| have.get(*name) != Some(value)) {
+        setxattr(to, name.as_slice(), value, XattrFlags::empty())?;
+    }
+    for name in have.keys().filter(|name| !want.contains_key(*name)) {
+        removexattr(to, name.as_slice())?;
+    }
+    Ok(())
+}
+
+/// What the system and other programs noted about a file besides its contents.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn notes(file: &Path) -> rustix::io::Result<std::collections::BTreeMap<Vec<u8>, Vec<u8>>> {
+    use rustix::buffer::spare_capacity;
+    use rustix::fs::{getxattr, getxattr_query, listxattr, listxattr_query};
+    let size = match listxattr_query(file) {
+        // Not every disk can keep them.
+        Err(rustix::io::Errno::NOTSUP) => 0,
+        size => size?,
+    };
+    let mut names = Vec::with_capacity(size);
+    if size > 0 {
+        listxattr(file, spare_capacity(&mut names))?;
+    }
+    let value = |name: &[u8]| {
+        let mut value = Vec::with_capacity(getxattr_query(file, name)?.max(1));
+        getxattr(file, name, spare_capacity(&mut value))?;
+        Ok((name.to_vec(), value))
+    };
+    names.split(|b| *b == 0).filter(|n| !n.is_empty()).map(value).collect()
 }
 
 #[cfg(windows)]
@@ -228,6 +267,37 @@ mod tests {
         std::fs::File::open(&real).unwrap().set_modified(std::time::UNIX_EPOCH).unwrap();
         copy(&real, &dir.join("copy.sh"), true).unwrap();
         assert_eq!(std::fs::metadata(dir.join("copy.sh")).unwrap().modified().unwrap(), std::time::UNIX_EPOCH);
+    }
+
+    /// Rights for single people, and what other programs noted about a file.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn notes_about_a_file_stay() {
+        use rustix::fs::{XattrFlags, setxattr};
+        let f = folder("notes").join("file.txt");
+        put(f.clone(), "old");
+        let entry = |tag: u8, may: u8, id: u32| [&[tag, 0, may, 0][..], &id.to_le_bytes()[..]].concat();
+        let all = u32::MAX;
+        // The owner and one other person may write, the group only reads.
+        let list = [vec![2, 0, 0, 0], entry(1, 6, all), entry(2, 6, 4321), entry(4, 4, all), entry(16, 6, all), entry(32, 0, all)].concat();
+        for (name, value) in [("user.color", &b"red"[..]), ("user.empty", b""), ("system.posix_acl_access", &list)] {
+            if let Err(e) = setxattr(&f, name, value, XattrFlags::empty()) {
+                return eprintln!("not possible on this disk: {name}, {e}");
+            }
+        }
+        let before = notes(&f).unwrap();
+        assert_eq!(before.len(), 3);
+        write(&f, b"new", false).unwrap();
+        assert_eq!((read(&f).as_str(), notes(&f).unwrap()), ("new", before));
+        // What the folder hands on to new files doesn't change the rights of an old one.
+        let shared =
+            [vec![2, 0, 0, 0], entry(1, 7, all), entry(2, 7, 999), entry(4, 5, all), entry(16, 7, all), entry(32, 5, all)].concat();
+        setxattr(f.parent().unwrap(), "system.posix_acl_default", &shared, XattrFlags::empty()).unwrap();
+        for name in ["user.color", "system.posix_acl_access"] {
+            rustix::fs::removexattr(&f, name).unwrap();
+        }
+        write(&f, b"newer", false).unwrap();
+        assert_eq!((read(&f).as_str(), notes(&f).unwrap().len()), ("newer", 1));
     }
 
     #[test]
