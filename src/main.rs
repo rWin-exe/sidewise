@@ -26,8 +26,8 @@ mod when;
 mod widgets;
 
 use eframe::egui::{Context, ViewportBuilder};
-use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicI32, Ordering};
 
 /// The window while it runs.
 struct Running {
@@ -119,7 +119,9 @@ fn main() {
         view = view.with_inner_size(p.size.map(|s| s.clamp(460.0, 8000.0))).with_maximized(p.full);
     }
     #[cfg(debug_assertions)]
-    if let Some((w, h)) = std::env::var("SIDEWISE_SIZE").ok().and_then(|s| Some((s.split_once('x')?.0.parse().ok()?, s.split_once('x')?.1.parse().ok()?))) {
+    if let Some((w, h)) =
+        std::env::var("SIDEWISE_SIZE").ok().and_then(|s| Some((s.split_once('x')?.0.parse().ok()?, s.split_once('x')?.1.parse().ok()?)))
+    {
         view = view.with_inner_size([w, h]);
     }
     if taking {

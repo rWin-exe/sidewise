@@ -1,0 +1,3 @@
+# Wide lines, but not so wide that two versions no longer fit side by side.
+max_width = 140
+use_small_heuristics = "Max"

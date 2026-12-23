@@ -1,12 +1,27 @@
 //! Reads XML strictly and HTML the way browsers do: forgiving.
-use super::{Part, DEEPEST};
+use super::{DEEPEST, Part};
 
 /// HTML elements that never have an end tag.
 const VOID: [&str; 14] = ["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"];
 /// HTML elements whose content is no markup.
 const RAW: [&str; 4] = ["script", "style", "textarea", "title"];
 /// Attributes that tell elements of the same kind apart, the best ones first.
-const NAMES: [&str; 14] = ["x:name", "name", "id", "x:key", "key", "include", "update", "remove", "android:id", "android:name", "project", "match", "ref", "class"];
+const NAMES: [&str; 14] = [
+    "x:name",
+    "name",
+    "id",
+    "x:key",
+    "key",
+    "include",
+    "update",
+    "remove",
+    "android:id",
+    "android:name",
+    "project",
+    "match",
+    "ref",
+    "class",
+];
 
 /// Tags like `<li>` end where the next one of these starts.
 fn ended_by(open: &str, next: &str) -> bool {
@@ -102,7 +117,11 @@ pub fn read(text: &str, html: bool) -> Option<Vec<Part>> {
             }
         } else if let Some(name) = tag.strip_prefix('/') {
             let name = name.trim();
-            let hit = if html { open.iter().rposition(|o| o.0.eq_ignore_ascii_case(name)) } else { open.len().checked_sub(1).filter(|k| open[*k].0 == name) };
+            let hit = if html {
+                open.iter().rposition(|o| o.0.eq_ignore_ascii_case(name))
+            } else {
+                open.len().checked_sub(1).filter(|k| open[*k].0 == name)
+            };
             match hit {
                 Some(k) => {
                     let inner = open.split_off(k);
@@ -132,7 +151,9 @@ pub fn read(text: &str, html: bool) -> Option<Vec<Part>> {
             if !tag.ends_with('/') && !(html && VOID.contains(&low.as_str())) {
                 if html && RAW.contains(&low.as_str()) {
                     let close = format!("</{low}");
-                    let found = text[end..].char_indices().find(|(k, c)| *c == '<' && text[end + k..].get(..close.len()).is_some_and(|t| t.eq_ignore_ascii_case(&close)));
+                    let found = text[end..]
+                        .char_indices()
+                        .find(|(k, c)| *c == '<' && text[end + k..].get(..close.len()).is_some_and(|t| t.eq_ignore_ascii_case(&close)));
                     end = found.map_or(text.len(), |(k, _)| end + k);
                 }
                 open.push((name, part));

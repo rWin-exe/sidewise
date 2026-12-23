@@ -17,7 +17,7 @@ use crate::picker::{Pick, Want};
 use crate::session::{self, What};
 use crate::settings::{Layout, Settings};
 use crate::text::diff::{Diff, Kind, Region, Side};
-use crate::text::doc::{size_text, Change, Disk, Doc, Enc, Eol, Pos};
+use crate::text::doc::{Change, Disk, Doc, Enc, Eol, Pos, size_text};
 use crate::text::export;
 use crate::text::merge::Open;
 use crate::text::syntax::{Highlight, Lang};
@@ -417,7 +417,8 @@ impl FileView {
         } else {
             let count = |k: Kind| live.iter().filter(|i| self.regions[**i].kind(0, false) == k).count();
             let kinds = [(Kind::Changed, "changed"), (Kind::New, "new"), (Kind::Missing, "missing")];
-            let list: Vec<String> = kinds.iter().map(|(k, t)| (count(*k), t)).filter(|x| x.0 > 0).map(|(n, t)| format!("{n} {t}")).collect();
+            let list: Vec<String> =
+                kinds.iter().map(|(k, t)| (count(*k), t)).filter(|x| x.0 > 0).map(|(n, t)| format!("{n} {t}")).collect();
             text += &format!("  ·  {}", list.join(", "));
         }
         Status { text, busy: self.job.is_some(), place }
@@ -448,7 +449,8 @@ impl FileView {
     /// Moves cursors, bookmarks and differences along with what just changed.
     fn catch_up(&mut self) {
         // Several sides change together when they are read again.
-        let changes: Vec<(usize, Change)> = self.panes.iter_mut().enumerate().filter_map(|(p, pane)| Some((p, pane.doc.take_change()?))).collect();
+        let changes: Vec<(usize, Change)> =
+            self.panes.iter_mut().enumerate().filter_map(|(p, pane)| Some((p, pane.doc.take_change()?))).collect();
         for (n, (p, c)) in changes.iter().enumerate() {
             let later: Vec<usize> = changes[n + 1..].iter().map(|c| c.0).collect();
             self.follow(*p, *c, &later);
@@ -614,7 +616,11 @@ impl FileView {
     fn sides_with<'a>(&'a self, more: &'a [Option<Highlight>]) -> Vec<Side<'a>> {
         const NONE: &[Vec<crate::text::syntax::Span>] = &[];
         let colors = |p: usize| self.panes[p].colors.as_ref().or(more.get(p)?.as_ref());
-        self.panes.iter().enumerate().map(|(p, pane)| Side { lines: &pane.doc.lines, spans: colors(p).map_or(NONE, |c| &c.spans) }).collect()
+        self.panes
+            .iter()
+            .enumerate()
+            .map(|(p, pane)| Side { lines: &pane.doc.lines, spans: colors(p).map_or(NONE, |c| &c.spans) })
+            .collect()
     }
 
     /// The parts of a line that differ from its neighbours.
@@ -643,7 +649,8 @@ impl FileView {
         // While a large text is still being compared, the differences on screen
         // are not those of the text. A report has to be right, so it waits.
         let fresh = if self.exact() { None } else { self.compare_now(st) };
-        let (regions, diffs, colors) = fresh.as_ref().map_or((&self.regions, &self.diffs, &[][..]), |f| (&f.regions, &f.diffs, &f.colors[..]));
+        let (regions, diffs, colors) =
+            fresh.as_ref().map_or((&self.regions, &self.diffs, &[][..]), |f| (&f.regions, &f.diffs, &f.colors[..]));
         export::html(&export::Report {
             names: self.panes.iter().map(|p| p.doc.path.as_ref().map_or(p.name(), |f| f.display().to_string())).collect(),
             sides: self.sides_with(colors),
@@ -750,10 +757,12 @@ impl Comparison for FileView {
             Cmd::SaveAll => self.dirty(),
             Cmd::Next | Cmd::Prev => self.neighbour(cmd == Cmd::Next, false).is_some(),
             Cmd::NextConflict | Cmd::PrevConflict => self.neighbour(cmd == Cmd::NextConflict, true).is_some(),
-            Cmd::ToLeft | Cmd::ToRight | Cmd::BeforeLeft | Cmd::AfterLeft | Cmd::BeforeRight | Cmd::AfterRight => self.current().is_some_and(|i| {
-                let right = matches!(cmd, Cmd::ToRight | Cmd::BeforeRight | Cmd::AfterRight);
-                !three || self.regions[i].changed[!right as usize]
-            }),
+            Cmd::ToLeft | Cmd::ToRight | Cmd::BeforeLeft | Cmd::AfterLeft | Cmd::BeforeRight | Cmd::AfterRight => {
+                self.current().is_some_and(|i| {
+                    let right = matches!(cmd, Cmd::ToRight | Cmd::BeforeRight | Cmd::AfterRight);
+                    !three || self.regions[i].changed[!right as usize]
+                })
+            }
             Cmd::RemoveBlock => self.current().is_some_and(|i| !self.regions[i].r[self.focus].is_empty()),
             Cmd::AllLeft | Cmd::AllRight => self.live().next().is_some(),
             Cmd::AutoMerge => three && self.exact() && self.missing().1 > 0,
@@ -769,7 +778,9 @@ impl Comparison for FileView {
             Cmd::Paste | Cmd::Replace => !d.binary && !self.panes[self.focus].fixed,
             Cmd::SaveAs => !d.binary,
             Cmd::Arrange(_) | Cmd::Outline | Cmd::Collapse | Cmd::FoldHere | Cmd::Language(_) | Cmd::NextSide | Cmd::PrevSide => true,
-            Cmd::Find | Cmd::FindNext | Cmd::FindPrev | Cmd::GotoLine | Cmd::SelectAll | Cmd::BookmarkToggle | Cmd::Report | Cmd::Print => true,
+            Cmd::Find | Cmd::FindNext | Cmd::FindPrev | Cmd::GotoLine | Cmd::SelectAll | Cmd::BookmarkToggle | Cmd::Report | Cmd::Print => {
+                true
+            }
             _ => false,
         }
     }
@@ -812,19 +823,33 @@ impl Comparison for FileView {
             }
             Cmd::Report => {
                 let kind = ("Web page", "html");
-                self.wants = Some((Pick::new(Want::Save, "Save the report").near(self.panes[0].doc.path.as_ref()).named("comparison.html".into(), kind), Purpose::Report));
+                self.wants = Some((
+                    Pick::new(Want::Save, "Save the report").near(self.panes[0].doc.path.as_ref()).named("comparison.html".into(), kind),
+                    Purpose::Report,
+                ));
             }
-            Cmd::Patch if self.patch().is_empty() => self.message = Some("Both files are equal, so there is nothing to save as a patch.".into()),
+            Cmd::Patch if self.patch().is_empty() => {
+                self.message = Some("Both files are equal, so there is nothing to save as a patch.".into())
+            }
             Cmd::Patch => {
                 let kind = ("Patch", "patch");
-                self.wants = Some((Pick::new(Want::Save, "Save the patch").near(self.panes[0].doc.path.as_ref()).named("changes.patch".into(), kind), Purpose::Patch));
+                self.wants = Some((
+                    Pick::new(Want::Save, "Save the patch").near(self.panes[0].doc.path.as_ref()).named("changes.patch".into(), kind),
+                    Purpose::Patch,
+                ));
             }
             Cmd::Print => self.print(st),
             Cmd::Swap(a, b) if self.can(cmd) => {
                 let line = self.active.map(|i| self.regions[i].r[f].start);
                 self.panes.swap(a, b);
                 self.top.swap(a, b);
-                self.focus = if f == a { b } else if f == b { a } else { f };
+                self.focus = if f == a {
+                    b
+                } else if f == b {
+                    a
+                } else {
+                    f
+                };
                 self.then = line.map(|l| Then::Near(self.focus, l));
                 self.other_texts();
                 if a == 1 || b == 1 {
@@ -908,7 +933,9 @@ impl Comparison for FileView {
             Purpose::Report | Purpose::Patch => {
                 let text = if what == Purpose::Report { self.report(st) } else { self.patch() };
                 let done = crate::disk::write(&path, text.as_bytes(), false);
-                self.message = Some(note::of(done.map(|_| format!("Saved {}.", path.display())).map_err(|e| format!("Can't save {}: {e}", path.display()))));
+                self.message = Some(note::of(
+                    done.map(|_| format!("Saved {}.", path.display())).map_err(|e| format!("Can't save {}: {e}", path.display())),
+                ));
             }
             Purpose::Target => {}
         }
@@ -944,7 +971,14 @@ impl Comparison for FileView {
 
     #[cfg(test)]
     fn why(&self) -> String {
-        format!("go {} then {} wants {} job {} exact {}", self.go.is_some(), self.then.is_some(), self.wants.is_some(), self.job.is_some(), self.exact())
+        format!(
+            "go {} then {} wants {} job {} exact {}",
+            self.go.is_some(),
+            self.then.is_some(),
+            self.wants.is_some(),
+            self.job.is_some(),
+            self.exact()
+        )
     }
 
     /// What must be true at any time, whatever the person does.

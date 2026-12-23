@@ -131,7 +131,8 @@ impl FileView {
         (self.focus, self.grab_focus) = (1, true);
         self.active = None;
         self.then = Some(Then::Conflict);
-        let left = if conflicts == 0 { "There are no conflicts.".into() } else { format!("{} left for you.", plural(conflicts, "conflict")) };
+        let left =
+            if conflicts == 0 { "There are no conflicts.".into() } else { format!("{} left for you.", plural(conflicts, "conflict")) };
         self.message = Some(format!("Merged {}. {left}", plural(done, "change")).into());
     }
 

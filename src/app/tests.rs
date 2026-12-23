@@ -1,9 +1,9 @@
 //! Uses the whole program the way a person does: with a mouse and a keyboard
 //! that exist only inside the test, and in files of the test's own.
 use super::*;
-use crate::testing::{folder, native, put, random, read};
 use crate::picker::{ANSWERS, ASKED};
 use crate::robot::Robot;
+use crate::testing::{folder, native, put, random, read};
 use eframe::egui::{DroppedFile, RawInput, ViewportEvent, ViewportId};
 
 /// A window without a screen.

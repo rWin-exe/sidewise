@@ -5,9 +5,11 @@ use super::*;
 use crate::command::keys_of;
 use crate::icons::{self, Icon};
 use crate::text::search;
-use crate::theme::{self, brighter, solid, tint, Palette};
-use crate::widgets::{self, spots, Tool, Typed};
-use eframe::egui::{pos2, vec2, Align2, Color32, CursorIcon, FontId, Mesh, Pos2, Rect, Response, Sense, Shape, Stroke, Ui, UiBuilder, Vec2};
+use crate::theme::{self, Palette, brighter, solid, tint};
+use crate::widgets::{self, Tool, Typed, spots};
+use eframe::egui::{
+    Align2, Color32, CursorIcon, FontId, Mesh, Pos2, Rect, Response, Sense, Shape, Stroke, Ui, UiBuilder, Vec2, pos2, vec2,
+};
 
 const HEAD: f32 = 36.0;
 const GAP: f32 = 54.0;
@@ -110,7 +112,8 @@ impl FileView {
     /// The changes on screen.
     fn visible(&self, tops: &[f32; 3]) -> Vec<usize> {
         let seen = self.visible_panes();
-        let found: BTreeSet<usize> = seen.iter().flat_map(|p| self.rows.segs[self.rows.visible(*p, tops[*p], self.h)].iter().filter_map(|s| s.region)).collect();
+        let found: BTreeSet<usize> =
+            seen.iter().flat_map(|p| self.rows.segs[self.rows.visible(*p, tops[*p], self.h)].iter().filter_map(|s| s.region)).collect();
         found.into_iter().filter(|i| self.counts(*i)).collect()
     }
 
@@ -138,7 +141,11 @@ impl FileView {
         let reach = self.reaches(&a, &m, st);
         // A bar for scrolling sideways takes its room from all sides alike.
         let bar = reach.iter().any(|r| *r > 0.0);
-        let texts: Vec<(usize, Rect)> = a.panes.iter().map(|(p, _, t)| (*p, Rect::from_min_max(t.min, pos2(t.right(), t.bottom() - if bar { BAR } else { 0.0 })))).collect();
+        let texts: Vec<(usize, Rect)> = a
+            .panes
+            .iter()
+            .map(|(p, _, t)| (*p, Rect::from_min_max(t.min, pos2(t.right(), t.bottom() - if bar { BAR } else { 0.0 }))))
+            .collect();
         self.h = (texts[0].1.height() / m.row).max(1.0);
         for (p, r) in &texts {
             self.cols[*p] = ((r.width() - self.numbers(*p, &m) - 14.0) / m.cell).max(1.0) as usize;
@@ -330,7 +337,13 @@ impl FileView {
                 let room = r.width() - self.numbers(*p, m) - 14.0;
                 let hx = self.panes[*p].hx;
                 let far = m.cell * 4.0;
-                let to = if x > hx + room - m.cell { x - room + far } else if x < hx { x - far } else { hx };
+                let to = if x > hx + room - m.cell {
+                    x - room + far
+                } else if x < hx {
+                    x - far
+                } else {
+                    hx
+                };
                 if to != hx {
                     self.slide(*p, to, sync);
                 }
@@ -356,10 +369,14 @@ impl FileView {
                 ui.spacing_mut().item_spacing.x = 3.0;
                 let d = &self.panes[p].doc;
                 let tip = keys_of(ui.ctx(), Cmd::Save).map_or(String::new(), |k| format!("Save this side ({k})"));
-                let b = widgets::tool(ui, Tool { icon: Icon::Save, label: "", tip: &tip, enabled: d.dirty() || (d.path.is_none() && d.lines != [""]), on: false });
+                let b = widgets::tool(
+                    ui,
+                    Tool { icon: Icon::Save, label: "", tip: &tip, enabled: d.dirty() || (d.path.is_none() && d.lines != [""]), on: false },
+                );
                 spots::note(format_args!("save {p}"), b.rect);
                 save = b.clicked();
-                let b = widgets::tool(ui, Tool { icon: Icon::Folder, label: "", tip: "Open a file on this side", enabled: true, on: false });
+                let b =
+                    widgets::tool(ui, Tool { icon: Icon::Folder, label: "", tip: "Open a file on this side", enabled: true, on: false });
                 spots::note(format_args!("open {p}"), b.rect);
                 open = b.clicked();
                 past = widgets::past_paths(ui, self.id.with(("past", p)), &st.past_files[p]);
@@ -370,7 +387,8 @@ impl FileView {
                 }
                 let id = self.path_id(p);
                 let pane = &mut self.panes[p];
-                let free = if widgets::can_drop() { "Drop a file here, open one, or just type below" } else { "Open a file, or just type below" };
+                let free =
+                    if widgets::can_drop() { "Drop a file here, open one, or just type below" } else { "Open a file, or just type below" };
                 let hint = pane.title.clone().unwrap_or(free.into());
                 let (field, typed) = widgets::path_field(ui, id, &mut pane.path_text, &hint);
                 spots::note(format_args!("path {p}"), field.rect);
@@ -518,9 +536,19 @@ impl FileView {
             let here = focused && l == pane.caret.line;
             if part == 0 {
                 let marked = pane.bookmarks.contains(&l);
-                let ink = if marked { pal.paper } else if here { pal.ink } else { pal.soft };
+                let ink = if marked {
+                    pal.paper
+                } else if here {
+                    pal.ink
+                } else {
+                    pal.soft
+                };
                 if marked {
-                    on.rect_filled(Rect::from_min_max(pos2(rect.left() + 5.0, y + 1.0), pos2(numbers - 3.0, y + m.row - 1.0)), 4.0, pal.accent);
+                    on.rect_filled(
+                        Rect::from_min_max(pos2(rect.left() + 5.0, y + 1.0), pos2(numbers - 3.0, y + m.row - 1.0)),
+                        4.0,
+                        pal.accent,
+                    );
                 }
                 on.text(pos2(numbers - 7.0, y + m.row / 2.0), Align2::RIGHT_CENTER, l + 1, small.clone(), ink);
             }
@@ -602,7 +630,16 @@ impl FileView {
 
     /// The curved bands between two sides, with the copy buttons.
     #[allow(clippy::too_many_arguments)]
-    fn gap(&self, ui: &Ui, (l, r): (usize, usize), rect: Rect, row: f32, tops: &[f32; 3], shown: &[usize], st: &Settings) -> Option<(usize, usize, usize)> {
+    fn gap(
+        &self,
+        ui: &Ui,
+        (l, r): (usize, usize),
+        rect: Rect,
+        row: f32,
+        tops: &[f32; 3],
+        shown: &[usize],
+        st: &Settings,
+    ) -> Option<(usize, usize, usize)> {
         let pal = theme::of(ui);
         let mut act = None;
         let on = ui.painter_at(rect);
@@ -679,7 +716,9 @@ impl FileView {
         let pal = theme::of(ui);
         ui.painter().rect_filled(whole, 0.0, pal.panel);
         ui.painter().vline(whole.left(), whole.y_range(), Stroke::new(1.0_f32, pal.line));
-        for (n, icon, cmd, tip) in [(0, Icon::ChevronUp, Cmd::Prev, "Previous difference"), (1, Icon::ChevronDown, Cmd::Next, "Next difference")] {
+        for (n, icon, cmd, tip) in
+            [(0, Icon::ChevronUp, Cmd::Prev, "Previous difference"), (1, Icon::ChevronDown, Cmd::Next, "Next difference")]
+        {
             let at = Rect::from_min_size(whole.min + vec2(1.0, n as f32 * HEAD / 2.0), vec2(MAP - 1.0, HEAD / 2.0));
             let can = self.can(cmd);
             let resp = ui.interact(at, self.id.with(("jump", n)), if can { Sense::click() } else { Sense::hover() });
@@ -762,7 +801,8 @@ impl FileView {
                 }
             }
         }
-        let view = Rect::from_min_size(pos2(r.left() + 1.0, y_of(now(self)).clamp(r.top(), r.bottom() - tall)), vec2(r.width() - 2.0, tall));
+        let view =
+            Rect::from_min_size(pos2(r.left() + 1.0, y_of(now(self)).clamp(r.top(), r.bottom() - tall)), vec2(r.width() - 2.0, tall));
         let strong = if resp.hovered() || resp.dragged() { 0.16 } else { 0.10 };
         on.rect(view, 3.0, pal.ink.gamma_multiply(strong), Stroke::new(1.0_f32, pal.ink.gamma_multiply(0.45)));
     }

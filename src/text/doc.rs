@@ -1,6 +1,6 @@
 //! A text file in memory: loading, safe saving, editing and undo.
 use super::diff::hash_text;
-use super::runs::{match_runs, Effort};
+use super::runs::{Effort, match_runs};
 use std::io::Read;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -26,8 +26,8 @@ pub enum Enc {
 /// Windows-1252 differs from Latin-1 only here. Codes without a character keep
 /// their number, so every file survives being read and saved.
 const WIN_1252: [char; 32] = [
-    '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8d}', 'Ž', '\u{8f}', '\u{90}', '‘', '’', '“', '”', '•', '–', '—',
-    '˜', '™', 'š', '›', 'œ', '\u{9d}', 'ž', 'Ÿ',
+    '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8d}', 'Ž', '\u{8f}', '\u{90}', '‘', '’', '“', '”', '•', '–',
+    '—', '˜', '™', 'š', '›', 'œ', '\u{9d}', 'ž', 'Ÿ',
 ];
 
 impl Enc {
@@ -401,7 +401,9 @@ impl Doc {
             Some(now) if now == was => Disk::Same,
             Some(now) if self.other == Some(now) => Disk::Changed,
             Some(now) => {
-                let same = now.1 == was.1 && !self.dirty() && Doc::load(p).is_ok_and(|d| d.lines == self.lines && d.ends == self.ends && d.enc == self.enc);
+                let same = now.1 == was.1
+                    && !self.dirty()
+                    && Doc::load(p).is_ok_and(|d| d.lines == self.lines && d.ends == self.ends && d.enc == self.enc);
                 if same {
                     self.stamp = Some(now);
                     Disk::Same
@@ -478,10 +480,7 @@ impl Doc {
         let head: String = self.lines[a.line].chars().take(a.col).collect();
         let tail: String = self.lines[b.line].chars().skip(b.col).collect();
         let (mut new, _) = cut_lines(text);
-        let after = Pos {
-            line: a.line + new.len() - 1,
-            col: new.last().unwrap().chars().count() + if new.len() == 1 { a.col } else { 0 },
-        };
+        let after = Pos { line: a.line + new.len() - 1, col: new.last().unwrap().chars().count() + if new.len() == 1 { a.col } else { 0 } };
         new[0].insert_str(0, &head);
         new.last_mut().unwrap().push_str(&tail);
         let mut ends = vec![self.eol; new.len()];
@@ -577,7 +576,18 @@ impl Doc {
             }
         }
         let enc = self.enc;
-        self.keep(Edit { at: r.start, old, new, old_ends, new_ends, old_enc: enc, new_enc: enc, before, after, typed: typed.then_some(now) });
+        self.keep(Edit {
+            at: r.start,
+            old,
+            new,
+            old_ends,
+            new_ends,
+            old_enc: enc,
+            new_enc: enc,
+            before,
+            after,
+            typed: typed.then_some(now),
+        });
     }
 
     pub fn undo(&mut self) -> Option<Pos> {

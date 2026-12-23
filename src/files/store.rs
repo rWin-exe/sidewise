@@ -77,7 +77,8 @@ impl FileView {
             return Saved::No;
         }
         if pane.doc.enc != enc {
-            self.message = Some(Note::warn(format!("Saved as {}, because {} doesn't have all of these letters.", pane.doc.enc.name(), enc.name())));
+            self.message =
+                Some(Note::warn(format!("Saved as {}, because {} doesn't have all of these letters.", pane.doc.enc.name(), enc.name())));
         }
         pane.path_text = path.display().to_string();
         if self.merge.is_none() {

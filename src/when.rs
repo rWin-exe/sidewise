@@ -1,5 +1,5 @@
 //! Dates in the computer's own time zone.
-use jiff::{tz::TimeZone, Timestamp};
+use jiff::{Timestamp, tz::TimeZone};
 use std::time::SystemTime;
 
 fn text_in(t: SystemTime, zone: TimeZone) -> String {

@@ -2,7 +2,7 @@
 //! them, and test builds also for pictures of menus and dialogs. The finished
 //! program doesn't contain any of this.
 use crate::widgets::spots;
-use eframe::egui::{pos2, Event, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2, RawInput};
+use eframe::egui::{Event, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2, RawInput, pos2};
 use std::collections::VecDeque;
 
 #[derive(Default)]

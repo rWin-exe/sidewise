@@ -7,9 +7,9 @@ use crate::text::outline::outline;
 use crate::text::runs::Effort;
 use crate::text::structure;
 use crate::text::syntax::{Highlight, Lang};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
 /// Texts up to this many lines are compared at once the first time.
@@ -156,8 +156,7 @@ pub fn at_once(texts: &[&[String]], last: Option<Took>) -> bool {
     let lines = lines_in(texts);
     // A large file may have come after a small one.
     let quick = |(time, of): Took| time.mul_f64(lines as f64 / of.max(1) as f64) < QUICK;
-    last.map_or(lines <= SMALL, quick)
-        && texts.iter().flat_map(|t| t.iter()).take(4 * SMALL).map(|l| l.len()).sum::<usize>() < 4_000_000
+    last.map_or(lines <= SMALL, quick) && texts.iter().flat_map(|t| t.iter()).take(4 * SMALL).map(|l| l.len()).sum::<usize>() < 4_000_000
 }
 
 /// A comparison running in the background.
@@ -168,7 +167,13 @@ pub struct Job {
 }
 
 impl Job {
-    pub fn start(texts: Vec<Vec<String>>, origin: Option<Arc<Vec<String>>>, colors: Vec<Option<Highlight>>, key: Key, ctx: eframe::egui::Context) -> Job {
+    pub fn start(
+        texts: Vec<Vec<String>>,
+        origin: Option<Arc<Vec<String>>>,
+        colors: Vec<Option<Highlight>>,
+        key: Key,
+        ctx: eframe::egui::Context,
+    ) -> Job {
         let (tx, rx) = channel();
         let stop = Arc::new(AtomicBool::new(false));
         let (key2, stop2) = (key.clone(), stop.clone());

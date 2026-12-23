@@ -3,12 +3,12 @@ use super::*;
 use crate::icons::{self, Icon};
 use crate::text::diff::mix;
 use crate::text::doc::size_text;
-use crate::theme::{self, tint, Palette};
+use crate::theme::{self, Palette, tint};
 use crate::when::date_text;
-use crate::widgets::{self, spots, Tool, Typed};
+use crate::widgets::{self, Tool, Typed, spots};
 use eframe::egui::{
-    pos2, vec2, Align, Align2, Color32, Event as Input, EventFilter, FontId, Frame, Key, Margin, Rect, Response, RichText, ScrollArea, Sense, Stroke, TextEdit, Ui,
-    UiBuilder, Vec2,
+    Align, Align2, Color32, Event as Input, EventFilter, FontId, Frame, Key, Margin, Rect, Response, RichText, ScrollArea, Sense, Stroke,
+    TextEdit, Ui, UiBuilder, Vec2, pos2, vec2,
 };
 use std::sync::atomic::Ordering;
 
@@ -150,7 +150,11 @@ impl FolderView {
                     ui.disable();
                 }
                 ui.spacing_mut().item_spacing.x = 3.0;
-                open = widgets::tool(ui, Tool { icon: Icon::Folder, label: "", tip: "Choose a folder for this side", enabled: true, on: false }).clicked();
+                open = widgets::tool(
+                    ui,
+                    Tool { icon: Icon::Folder, label: "", tip: "Choose a folder for this side", enabled: true, on: false },
+                )
+                .clicked();
                 let up = self.roots[side].parent().map(Path::to_path_buf);
                 let tool = Tool { icon: Icon::Up, label: "", tip: "Go to the folder above", enabled: up.is_some(), on: false };
                 if widgets::tool(ui, tool).clicked() {
@@ -191,7 +195,7 @@ impl FolderView {
             list.push((Column::Size, "Size", x + sizes.half - sizes.size - sizes.date, sizes.size));
             list.push((Column::Date, "Changed", x + sizes.half - sizes.date, sizes.date));
         }
-        for (n, (col, name, x, w)) in list.into_iter().enumerate().filter(|x| x.1 .3 > 0.0) {
+        for (n, (col, name, x, w)) in list.into_iter().enumerate().filter(|x| x.1.3 > 0.0) {
             let at = Rect::from_min_size(pos2(x, r.top()), vec2(w, r.height()));
             let resp = ui.interact(at, self.id.with(("title", n)), Sense::click());
             if resp.hovered() {
@@ -203,7 +207,12 @@ impl FolderView {
             let end = ui.painter().text(pos2(at.left() + 10.0, at.center().y), Align2::LEFT_CENTER, name, theme::text(12.0), ink).right();
             if on && (col != Column::Name || self.sort.1) {
                 let spot = if name.is_empty() { at.center() } else { pos2(end + 10.0, at.center().y) };
-                icons::draw(ui.painter(), Rect::from_center_size(spot, Vec2::splat(12.0)), if self.sort.1 { Icon::ChevronDown } else { Icon::ChevronUp }, ink);
+                icons::draw(
+                    ui.painter(),
+                    Rect::from_center_size(spot, Vec2::splat(12.0)),
+                    if self.sort.1 { Icon::ChevronDown } else { Icon::ChevronUp },
+                    ink,
+                );
             }
             if resp.on_hover_text(if col == Column::State { "Sort by what differs" } else { "Sort by this" }).clicked() {
                 self.sort = (col, on && !self.sort.1);
@@ -266,7 +275,13 @@ impl FolderView {
                 on.text(pos2(cell.right() - sizes.date - 10.0, y), Align2::RIGHT_CENTER, size_text(m.size), sizes.font.clone(), pal.ink);
             }
             if let (true, Some(t)) = (sizes.date > 0.0, m.time) {
-                on.text(pos2(cell.right() - sizes.date + 8.0, y), Align2::LEFT_CENTER, date_text(t), sizes.font.clone(), self.date_ink(it, side, pal));
+                on.text(
+                    pos2(cell.right() - sizes.date + 8.0, y),
+                    Align2::LEFT_CENTER,
+                    date_text(t),
+                    sizes.font.clone(),
+                    self.date_ink(it, side, pal),
+                );
             }
         }
         let dark = ui.visuals().dark_mode;
@@ -444,7 +459,17 @@ impl FolderView {
             }
         };
         let two = self.picked[0].len() == 1 && self.picked[1].len() == 1 && self.picked[0] != self.picked[1];
-        item(ui, if two { "Compare these two" } else if self.tree.items[i].dir { "Compare this folder on its own" } else { "Compare" }, Cmd::CompareSelected);
+        item(
+            ui,
+            if two {
+                "Compare these two"
+            } else if self.tree.items[i].dir {
+                "Compare this folder on its own"
+            } else {
+                "Compare"
+            },
+            Cmd::CompareSelected,
+        );
         item(ui, "Compare again", Cmd::RefreshSelected);
         ui.separator();
         item(ui, "Copy to the right…", Cmd::ToRight);
@@ -565,7 +590,9 @@ impl FolderView {
         let mut browse = false;
         let fresh = std::mem::take(&mut self.fresh);
         let answer = match &mut ask {
-            Ask::Work { plan, title, into, mirror } => widgets::dialog(ctx, title, 520.0, |ui| Self::work_dialog(ui, plan, into, *mirror, st.trash_replaced)),
+            Ask::Work { plan, title, into, mirror } => {
+                widgets::dialog(ctx, title, 520.0, |ui| Self::work_dialog(ui, plan, into, *mirror, st.trash_replaced))
+            }
             Ask::CopyTo { chosen, target, keep, .. } => widgets::dialog(ctx, "Copy to a folder", 520.0, |ui| {
                 ui.label(format!("{} selected.", count(chosen.len(), "item")));
                 ui.add_space(6.0);
@@ -609,7 +636,11 @@ impl FolderView {
             Ask::Failed(done) => widgets::dialog(ctx, "Not everything worked", 620.0, |ui| {
                 ui.label(&done.say);
                 ui.add_space(6.0);
-                ui.label(RichText::new(format!("{} didn't work:", count(done.failed.len(), "item"))).font(theme::bold(13.0)).color(theme::of(ui).danger));
+                ui.label(
+                    RichText::new(format!("{} didn't work:", count(done.failed.len(), "item")))
+                        .font(theme::bold(13.0))
+                        .color(theme::of(ui).danger),
+                );
                 let height = (ctx.screen_rect().height() - 300.0).clamp(60.0, 320.0);
                 ScrollArea::vertical().max_height(height).auto_shrink([false, true]).show(ui, |ui| {
                     for f in done.failed.iter().take(200) {
@@ -679,7 +710,9 @@ impl FolderView {
                 }
                 self.ask = Some(Ask::Work { plan, title: "Copy to this folder?", into, mirror: false });
             }
-            Ask::Trash { paths } => self.start(ctx, "Moving to the trash", true, move |tx, prog| drop(tx.send(Step::Done(work::throw_away(&paths, prog))))),
+            Ask::Trash { paths } => {
+                self.start(ctx, "Moving to the trash", true, move |tx, prog| drop(tx.send(Step::Done(work::throw_away(&paths, prog)))))
+            }
             Ask::Failed(_) => {}
             Ask::Rename { text, paths, both, .. } => {
                 if let Err(e) = work::rename(&paths[..if both { paths.len() } else { 1 }], text.trim()) {
@@ -733,8 +766,15 @@ impl FolderView {
                 return;
             }
             let n = |s: State| self.tree.items.iter().filter(|i| !i.dir && i.state == s).count();
-            let parts = [(State::Modified, "changed"), (State::OnlyLeft, "only on the left"), (State::OnlyRight, "only on the right"), (State::Same, "equal"), (State::Unknown, "not compared")];
-            let mut list: Vec<String> = parts.iter().map(|(s, t)| (n(*s), t)).filter(|x| x.0 > 0).map(|(n, t)| format!("{n} {t}")).collect();
+            let parts = [
+                (State::Modified, "changed"),
+                (State::OnlyLeft, "only on the left"),
+                (State::OnlyRight, "only on the right"),
+                (State::Same, "equal"),
+                (State::Unknown, "not compared"),
+            ];
+            let mut list: Vec<String> =
+                parts.iter().map(|(s, t)| (n(*s), t)).filter(|x| x.0 > 0).map(|(n, t)| format!("{n} {t}")).collect();
             if list.is_empty() {
                 list.push("No files".into());
             }
@@ -748,9 +788,15 @@ impl FolderView {
                 let now = self.picked.iter().flatten().fold(self.turn ^ self.side as u64, |h, i| mix(h, *i as u64));
                 if self.summary.0 != now {
                     let all: BTreeSet<usize> = (0..2).flat_map(|s| self.chosen(s)).collect();
-                    let size = |i: usize| self.tree.items[i].side[self.side].as_ref().or(self.tree.items[i].side[1 - self.side].as_ref()).map_or(0, |m| m.size);
+                    let size = |i: usize| {
+                        self.tree.items[i].side[self.side]
+                            .as_ref()
+                            .or(self.tree.items[i].side[1 - self.side].as_ref())
+                            .map_or(0, |m| m.size)
+                    };
                     let sum: u64 = all.iter().flat_map(|i| self.tree.below(*i)).filter(|i| !self.tree.items[*i].dir).map(size).sum();
-                    let say = if all.is_empty() { String::new() } else { format!("{} selected, {}", count(all.len(), "item"), size_text(sum)) };
+                    let say =
+                        if all.is_empty() { String::new() } else { format!("{} selected, {}", count(all.len(), "item"), size_text(sum)) };
                     self.summary = (now, say);
                 }
                 ui.label(RichText::new(&self.summary.1).color(pal.soft));

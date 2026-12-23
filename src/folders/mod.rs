@@ -16,10 +16,10 @@ use eframe::egui::{self, Context, Modifiers, Pos2};
 use scan::{Item, Progress, State, Tree, Verdict};
 use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
 use std::sync::Arc;
+use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::time::{Duration, Instant};
-use work::{count, Done, Keep, Plan};
+use work::{Done, Keep, Plan, count};
 
 /// What the work in the background sends.
 enum Step {
@@ -49,11 +49,33 @@ impl Drop for Job {
 }
 
 enum Ask {
-    Work { plan: Plan, title: &'static str, into: PathBuf, mirror: bool },
-    CopyTo { side: usize, chosen: Vec<usize>, target: String, keep: Keep },
-    Trash { paths: Vec<PathBuf> },
-    Rename { text: String, paths: Vec<PathBuf>, both: bool, wrong: Option<String> },
-    NewFolder { text: String, places: Vec<PathBuf>, both: bool, wrong: Option<String> },
+    Work {
+        plan: Plan,
+        title: &'static str,
+        into: PathBuf,
+        mirror: bool,
+    },
+    CopyTo {
+        side: usize,
+        chosen: Vec<usize>,
+        target: String,
+        keep: Keep,
+    },
+    Trash {
+        paths: Vec<PathBuf>,
+    },
+    Rename {
+        text: String,
+        paths: Vec<PathBuf>,
+        both: bool,
+        wrong: Option<String>,
+    },
+    NewFolder {
+        text: String,
+        places: Vec<PathBuf>,
+        both: bool,
+        wrong: Option<String>,
+    },
     /// Nothing to decide: an action worked only in part.
     Failed(Done),
 }
@@ -279,7 +301,8 @@ impl FolderView {
         let at = [rel(self.cursor), rel(self.anchor)];
         self.tree = t;
         let items = &self.tree.items;
-        self.picked = [0, 1].map(|s| (1..items.len()).filter(|i| items[*i].side[s].is_some() && names[s].contains(&items[*i].rel)).collect());
+        self.picked =
+            [0, 1].map(|s| (1..items.len()).filter(|i| items[*i].side[s].is_some() && names[s].contains(&items[*i].rel)).collect());
         [self.cursor, self.anchor] = at.map(|a| a.and_then(|a| items.iter().position(|i| i.rel == a)).unwrap_or(0));
         self.turn += 1;
         self.letters = true;
@@ -488,7 +511,9 @@ impl FolderView {
         };
         match next {
             Some(r) => self.pick(r.0),
-            None if all.iter().any(|r| ok(r.0)) => self.message = Some(format!("This is the {} difference.", if forward { "last" } else { "first" }).into()),
+            None if all.iter().any(|r| ok(r.0)) => {
+                self.message = Some(format!("This is the {} difference.", if forward { "last" } else { "first" }).into())
+            }
             None => self.message = Some("There is no difference.".into()),
         }
     }
@@ -496,7 +521,11 @@ impl FolderView {
     fn ask_across(&mut self, chosen: &[usize], from: usize, mirror: bool) {
         let plan = Plan::across(&self.tree, &self.roots, chosen, from, mirror);
         if plan.is_empty() {
-            let why = if plan.odd + plan.unread > 0 { "links to folders, pipes and what can't be read are left alone" } else { "these items are equal, or missing on that side" };
+            let why = if plan.odd + plan.unread > 0 {
+                "links to folders, pipes and what can't be read are left alone"
+            } else {
+                "these items are equal, or missing on that side"
+            };
             self.message = Some(format!("Nothing to copy: {why}.").into());
             return;
         }
@@ -551,7 +580,9 @@ impl FolderView {
                 }
             }
             ([], _) => self.message = Some("Select files, or one folder on each side.".into()),
-            (f, _) if f.len() > MOST_TABS => self.message = Some(format!("That would open {} tabs. Select up to {MOST_TABS} files.", f.len()).into()),
+            (f, _) if f.len() > MOST_TABS => {
+                self.message = Some(format!("That would open {} tabs. Select up to {MOST_TABS} files.", f.len()).into())
+            }
             _ => files.iter().for_each(|i| self.launch(*i)),
         }
     }
@@ -614,7 +645,8 @@ impl FolderView {
             return;
         }
         let (c, hits) = (self.cursor, &self.find.hits);
-        let next = if forward { hits.iter().find(|i| **i > c).or(hits.first()) } else { hits.iter().rev().find(|i| **i < c).or(hits.last()) };
+        let next =
+            if forward { hits.iter().find(|i| **i > c).or(hits.first()) } else { hits.iter().rev().find(|i| **i < c).or(hits.last()) };
         match next.copied() {
             Some(i) => self.pick(i),
             None if self.job.is_some() => {}
@@ -682,7 +714,15 @@ impl Comparison for FolderView {
         match cmd {
             Cmd::ToLeft | Cmd::ToRight | Cmd::CopyTo | Cmd::Trash | Cmd::Rename | Cmd::RefreshSelected => calm && any,
             Cmd::AllLeft | Cmd::AllRight | Cmd::MirrorLeft | Cmd::MirrorRight | Cmd::NewFolder => calm,
-            Cmd::Next | Cmd::Prev | Cmd::ExpandAll | Cmd::CollapseAll | Cmd::SelectAll | Cmd::Find | Cmd::FindInside | Cmd::FindNext | Cmd::FindPrev => !self.tree.items.is_empty(),
+            Cmd::Next
+            | Cmd::Prev
+            | Cmd::ExpandAll
+            | Cmd::CollapseAll
+            | Cmd::SelectAll
+            | Cmd::Find
+            | Cmd::FindInside
+            | Cmd::FindNext
+            | Cmd::FindPrev => !self.tree.items.is_empty(),
             Cmd::SelectAdded | Cmd::SelectRemoved | Cmd::SelectModified | Cmd::SelectInvert | Cmd::Report => calm,
             Cmd::CompareSelected => any,
             Cmd::Refresh | Cmd::Swap(..) | Cmd::SaveSession => idle && self.ready(),
@@ -788,7 +828,8 @@ impl Comparison for FolderView {
                 self.ask = Some(Ask::NewFolder { text: "New folder".into(), places, both: false, wrong: None });
             }
             Cmd::Report => {
-                let pick = Pick::new(Want::Save, "Save the report").near(Some(&self.roots[0])).named("folders.html".into(), ("Web page", "html"));
+                let pick =
+                    Pick::new(Want::Save, "Save the report").near(Some(&self.roots[0])).named("folders.html".into(), ("Web page", "html"));
                 self.wants = Some((pick, Purpose::Report));
             }
             Cmd::Find | Cmd::FindInside => {
@@ -831,7 +872,9 @@ impl Comparison for FolderView {
             }
             Purpose::Report => {
                 let done = crate::disk::write(&path, report::html(&self.tree, &self.roots).as_bytes(), false);
-                self.message = Some(note::of(done.map(|_| format!("Saved {}.", path.display())).map_err(|e| format!("Can't save {}: {e}", path.display()))));
+                self.message = Some(note::of(
+                    done.map(|_| format!("Saved {}.", path.display())).map_err(|e| format!("Can't save {}: {e}", path.display())),
+                ));
             }
             Purpose::Save(_) | Purpose::Patch => {}
         }

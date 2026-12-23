@@ -1,6 +1,6 @@
 //! Colors, fonts and spacing of the whole window.
 use crate::settings::{Colors, Look, Settings};
-use eframe::egui::{self, vec2, Color32, FontData, FontDefinitions, FontFamily, FontId, Rounding, Shadow, Stroke, TextStyle, Ui};
+use eframe::egui::{self, Color32, FontData, FontDefinitions, FontFamily, FontId, Rounding, Shadow, Stroke, TextStyle, Ui, vec2};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -192,7 +192,9 @@ fn font_for(c: char) -> Option<(PathBuf, u32)> {
         let names: &[&str] = match c as u32 {
             0x3040..=0x30FF => &["msgothic.ttc", "YuGothM.ttc", "Hiragino Sans GB.ttc"],
             0x1100..=0x11FF | 0xAC00..=0xD7FF => &["malgun.ttf", "AppleSDGothicNeo.ttc"],
-            0x2E80..=0x9FFF | 0xF900..=0xFAFF | 0xFF00..=0xFFEF | 0x20000..=0x3FFFF => &["msyh.ttc", "simsun.ttc", "Hiragino Sans GB.ttc", "PingFang.ttc"],
+            0x2E80..=0x9FFF | 0xF900..=0xFAFF | 0xFF00..=0xFFEF | 0x20000..=0x3FFFF => {
+                &["msyh.ttc", "simsun.ttc", "Hiragino Sans GB.ttc", "PingFang.ttc"]
+            }
             0x0900..=0x0DFF => &["Nirmala.ttf", "Nirmala.ttc", "Kohinoor.ttc"],
             0x0E00..=0x0EFF => &["LeelawUI.ttf", "Thonburi.ttc"],
             _ => &["segoeui.ttf", "seguisym.ttf", "Supplemental/Arial Unicode.ttf"],
@@ -303,8 +305,10 @@ fn visuals(dark: bool) -> egui::Visuals {
     v.window_stroke = Stroke::new(1.0_f32, p.line);
     v.window_rounding = Rounding::same(10.0);
     v.menu_rounding = Rounding::same(8.0);
-    v.popup_shadow = Shadow { offset: vec2(0.0, 4.0), blur: 14.0, spread: 0.0, color: Color32::from_black_alpha(if dark { 110 } else { 40 }) };
-    v.window_shadow = Shadow { offset: vec2(0.0, 10.0), blur: 34.0, spread: 0.0, color: Color32::from_black_alpha(if dark { 150 } else { 60 }) };
+    v.popup_shadow =
+        Shadow { offset: vec2(0.0, 4.0), blur: 14.0, spread: 0.0, color: Color32::from_black_alpha(if dark { 110 } else { 40 }) };
+    v.window_shadow =
+        Shadow { offset: vec2(0.0, 10.0), blur: 34.0, spread: 0.0, color: Color32::from_black_alpha(if dark { 150 } else { 60 }) };
     v.striped = false;
     v.indent_has_left_vline = false;
     let w = &mut v.widgets;

@@ -102,14 +102,30 @@ impl App {
                         p.rect_filled(r, 8.0, pal.hover);
                         icons::draw(p, cross.shrink(5.0), Icon::Close, if x.hovered() { pal.ink } else { pal.soft });
                     }
-                    let icon = if folders { Icon::Folders } else if paths.len() == 3 { Icon::Three } else { Icon::Files };
+                    let icon = if folders {
+                        Icon::Folders
+                    } else if paths.len() == 3 {
+                        Icon::Three
+                    } else {
+                        Icon::Files
+                    };
                     icons::draw(p, Rect::from_center_size(pos2(r.left() + 22.0, r.center().y), vec2(20.0, 20.0)), icon, pal.accent);
                     let width = r.width() - 88.0;
                     let big = theme::text(13.5);
-                    p.text(pos2(r.left() + 46.0, r.top() + 5.0), Align2::LEFT_TOP, widgets::fit_path(ui, &names(paths), &big, width), big, pal.ink);
+                    p.text(
+                        pos2(r.left() + 46.0, r.top() + 5.0),
+                        Align2::LEFT_TOP,
+                        widgets::fit_path(ui, &names(paths), &big, width),
+                        big,
+                        pal.ink,
+                    );
                     let small = theme::text(11.5);
                     let each = width / paths.len() as f32 - 14.0;
-                    let line = paths.iter().map(|x| widgets::fit_path(ui, &x.display().to_string(), &small, each)).collect::<Vec<_>>().join("  ·  ");
+                    let line = paths
+                        .iter()
+                        .map(|x| widgets::fit_path(ui, &x.display().to_string(), &small, each))
+                        .collect::<Vec<_>>()
+                        .join("  ·  ");
                     p.text(pos2(r.left() + 46.0, r.top() + 25.0), Align2::LEFT_TOP, line, small, pal.soft);
                     if resp.on_hover_text(places(paths, "\n")).clicked() {
                         open = Some(paths.clone());

@@ -11,8 +11,15 @@ pub const CONTEXT: usize = 3;
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Row {
     /// A line, or one part of it when long lines are wrapped.
-    Line { line: u32, part: u32 },
-    Fold { from: u32, to: u32, key: u32 },
+    Line {
+        line: u32,
+        part: u32,
+    },
+    Fold {
+        from: u32,
+        to: u32,
+        key: u32,
+    },
 }
 
 /// Rows that belong together: one region, or the equal lines between two.
@@ -207,7 +214,7 @@ impl Rows {
 
 #[cfg(test)]
 mod tests {
-    use super::super::compare::{compute, Key, Texts};
+    use super::super::compare::{Key, Texts, compute};
     use super::*;
     use crate::text::{diff::Rules, syntax::Lang};
 

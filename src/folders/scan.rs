@@ -1,6 +1,6 @@
 //! Lists two folders as one tree and compares the files in it.
 use crate::settings::FolderRules;
-use crate::text::diff::{self, same_text, Rules};
+use crate::text::diff::{self, Rules, same_text};
 use crate::text::doc::decode;
 use crate::text::runs::Effort;
 use crate::text::syntax::{Highlight, Lang};
@@ -590,11 +590,17 @@ pub mod tests {
         let chosen = [at(&t, "sub"), at(&t, "gone.txt")];
         t.refresh(&roots, &chosen, &rules);
         finish(&mut t, &roots, &rules);
-        assert_eq!((state(&t, "sub/edit.txt"), state(&t, "sub/more/b.txt"), state(&t, "sub")), (State::Same, State::OnlyRight, State::Modified));
+        assert_eq!(
+            (state(&t, "sub/edit.txt"), state(&t, "sub/more/b.txt"), state(&t, "sub")),
+            (State::Same, State::OnlyRight, State::Modified)
+        );
         assert!(!t.items.iter().any(|i| i.name == "gone.txt"));
         assert!(t.items.iter().enumerate().skip(1).all(|(i, it)| it.parent < i && t.items[it.parent].kids.contains(&i)));
         assert_eq!(t.below(at(&t, "sub")).len(), 4);
-        assert_eq!((t.nearest(1, Path::new("sub/more/b.txt")), t.nearest(0, Path::new("sub/more/b.txt"))), (at(&t, "sub/more/b.txt"), at(&t, "sub")));
+        assert_eq!(
+            (t.nearest(1, Path::new("sub/more/b.txt")), t.nearest(0, Path::new("sub/more/b.txt"))),
+            (at(&t, "sub/more/b.txt"), at(&t, "sub"))
+        );
         assert_eq!(t.nearest(0, Path::new("nowhere/x")), 0);
     }
 

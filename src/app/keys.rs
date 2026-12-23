@@ -1,7 +1,7 @@
 //! Turns keys into commands.
 use super::*;
+use crate::command::{Place, Shortcut, shortcuts};
 use crate::paths;
-use crate::command::{shortcuts, Place, Shortcut};
 
 /// How long the second key of a shortcut may take.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -41,7 +41,8 @@ impl App {
                 todo.push(s.cmd);
                 continue;
             }
-            let next: Vec<&str> = all.iter().filter(|x| x.keys == s.keys && self.here(x.place)).filter_map(|x| x.then).map(|k| k.symbol_or_name()).collect();
+            let next: Vec<&str> =
+                all.iter().filter(|x| x.keys == s.keys && self.here(x.place)).filter_map(|x| x.then).map(|k| k.symbol_or_name()).collect();
             let (last, others) = next.split_last().unwrap();
             let list = if others.is_empty() { last.to_string() } else { format!("{} or {last}", others.join(", ")) };
             self.first_key = Some((s.keys.logical_key, Instant::now()));

@@ -167,7 +167,11 @@ const OLD_PAGE: Duration = Duration::from_secs(24 * 60 * 60);
 /// Removes the pages of earlier days. They hold what was compared, and nobody
 /// else takes them away.
 pub fn remove_old_pages(dir: &Path) {
-    let ours = |n: &str| n.strip_prefix("sidewise-").and_then(|n| n.strip_suffix(".html")).is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit() || b == b'-'));
+    let ours = |n: &str| {
+        n.strip_prefix("sidewise-")
+            .and_then(|n| n.strip_suffix(".html"))
+            .is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit() || b == b'-'))
+    };
     for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let old = || e.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|t| t > OLD_PAGE));
         if e.file_name().to_str().is_some_and(ours) && old() {

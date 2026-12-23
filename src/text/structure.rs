@@ -171,7 +171,9 @@ fn match_parts(a: &mut Tree, b: &mut Tree) {
         pair(a, b, both, true, |t, i| (t.parts[i].what, stem(&t.parts[i].name).to_string()));
         pair(a, b, both, true, |t, i| stem(&t.parts[i].name).to_string());
         // A class or namespace with a new name still holds the same parts.
-        let free = |t: &Tree, l: &[usize]| -> Vec<usize> { l.iter().copied().filter(|i| t.partner[*i].is_none() && !t.inside[*i].is_empty()).collect() };
+        let free = |t: &Tree, l: &[usize]| -> Vec<usize> {
+            l.iter().copied().filter(|i| t.partner[*i].is_none() && !t.inside[*i].is_empty()).collect()
+        };
         if let ([i], [j]) = (&free(a, &ia)[..], &free(b, &ib)[..]) {
             if a.parts[*i].what == b.parts[*j].what && alike(a, b, *i, *j) {
                 a.partner[*i] = Some(*j);
@@ -207,7 +209,14 @@ fn list(a: &Tree, b: &Tree, i: Option<usize>, j: Option<usize>, rows: &mut Vec<R
     let only_right = |k: usize, rows: &mut Vec<Row>| {
         if b.partner[k].is_none() {
             let p = &b.parts[k];
-            rows.push(Row { name: p.name.clone(), what: p.what, depth: p.depth, state: State::OnlyRight, a: None, b: Some(p.lines.clone()) });
+            rows.push(Row {
+                name: p.name.clone(),
+                what: p.what,
+                depth: p.depth,
+                state: State::OnlyRight,
+                a: None,
+                b: Some(p.lines.clone()),
+            });
             list(a, b, None, Some(k), rows);
         }
     };
@@ -265,13 +274,20 @@ mod tests {
     fn parts_find_their_partner() {
         let one = "class A {\n  int Sum(int a) {\n    if (a) { x(); }\n    return a;\n  }\n  void Old() { }\n  void B()\n  {\n  }\n  int f;\n}\nclass C\n{\n  void Goes() { }\n}";
         let two = "class A {\n  void B()\n  {\n  }\n  int Sum(long a) {\n    return a + 1;\n  }\n  void New() { }\n  int f { get; }\n  void Goes() { }\n}\nclass C\n{\n}";
+        assert_eq!(rows("C#", one, two), ["~A", ".~Sum(int a) → Sum(long a)", ".-Old()", ".=B()", ".+New()", ".~f", "~C", ".>Goes()"]);
         assert_eq!(
-            rows("C#", one, two),
-            ["~A", ".~Sum(int a) → Sum(long a)", ".-Old()", ".=B()", ".+New()", ".~f", "~C", ".>Goes()"]
+            rows(
+                "C#",
+                "class A\n{\n  void B() { }\n  void C() { }\n  void D() { }\n}",
+                "class A\n{\n  void D() { }\n  void B() { }\n  void C() { }\n}"
+            ),
+            ["~A", ".=B()", ".=C()", ".>D()"]
         );
-        assert_eq!(rows("C#", "class A\n{\n  void B() { }\n  void C() { }\n  void D() { }\n}", "class A\n{\n  void D() { }\n  void B() { }\n  void C() { }\n}"), ["~A", ".=B()", ".=C()", ".>D()"]);
         // A new name for the whole changes nothing about the parts.
-        assert_eq!(rows("C#", "namespace A\n{\n  class B { }\n  class C { }\n}", "namespace X\n{\n  class B { }\n  class C { }\n}"), ["~A → X", ".=B", ".=C"]);
+        assert_eq!(
+            rows("C#", "namespace A\n{\n  class B { }\n  class C { }\n}", "namespace X\n{\n  class B { }\n  class C { }\n}"),
+            ["~A → X", ".=B", ".=C"]
+        );
     }
 
     /// Elements without a name are told apart by what they hold.
@@ -308,7 +324,8 @@ mod tests {
             let ((a, la), (b, lb)) = (make(), make());
             let Ok(rows) = compare(&a, &b, &la, &lb) else { continue };
             for (side, n) in [(0, a.len()), (1, b.len())] {
-                let mut seen: Vec<usize> = rows.iter().filter_map(|r| if side == 0 { r.a.clone() } else { r.b.clone() }).map(|r| r.start).collect();
+                let mut seen: Vec<usize> =
+                    rows.iter().filter_map(|r| if side == 0 { r.a.clone() } else { r.b.clone() }).map(|r| r.start).collect();
                 seen.sort_unstable();
                 assert_eq!(seen, (0..n).collect::<Vec<_>>(), "round {round}\n{a:?}\n{b:?}");
             }

@@ -3,7 +3,7 @@
 use crate::text::syntax::{Span, Tok};
 use crate::theme::Palette;
 use eframe::egui::text::{Fonts, LayoutJob, TextFormat};
-use eframe::egui::{pos2, vec2, Color32, FontId, Painter, Rect, Stroke, Ui};
+use eframe::egui::{Color32, FontId, Painter, Rect, Stroke, Ui, pos2, vec2};
 
 /// Sizes of the text font. Every letter of it is one cell wide; only letters
 /// from other fonts and tabs have widths of their own.
@@ -69,7 +69,18 @@ impl Metrics {
     /// Paints `line[from..to]` with its left end at `x0`. Only what lies inside
     /// `clip` is laid out.
     #[allow(clippy::too_many_arguments)]
-    pub fn paint(&self, ui: &Ui, painter: &Painter, line: &str, part: std::ops::Range<usize>, spans: &[Span], (x0, y): (f32, f32), clip: Rect, p: &Palette, spaces: bool) {
+    pub fn paint(
+        &self,
+        ui: &Ui,
+        painter: &Painter,
+        line: &str,
+        part: std::ops::Range<usize>,
+        spans: &[Span],
+        (x0, y): (f32, f32),
+        clip: Rect,
+        p: &Palette,
+        spaces: bool,
+    ) {
         let text = &line[part.clone()];
         let (mut x, mut at) = (0.0, 0);
         if plain(text) {
@@ -154,7 +165,15 @@ impl Metrics {
 fn cells(c: char, at: usize, tab: usize) -> usize {
     match c as u32 {
         9 => tab - at % tab,
-        0x1100..=0x115F | 0x2E80..=0xA4CF | 0xAC00..=0xD7A3 | 0xF900..=0xFAFF | 0xFE30..=0xFE6F | 0xFF00..=0xFF60 | 0xFFE0..=0xFFE6 | 0x1F300..=0x1FAFF | 0x20000..=0x3FFFD => 2,
+        0x1100..=0x115F
+        | 0x2E80..=0xA4CF
+        | 0xAC00..=0xD7A3
+        | 0xF900..=0xFAFF
+        | 0xFE30..=0xFE6F
+        | 0xFF00..=0xFF60
+        | 0xFFE0..=0xFFE6
+        | 0x1F300..=0x1FAFF
+        | 0x20000..=0x3FFFD => 2,
         _ => 1,
     }
 }

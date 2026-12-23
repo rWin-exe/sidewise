@@ -17,10 +17,10 @@ use crate::settings::{Kept, Layout, Place, Settings};
 use crate::text::doc::Doc;
 use crate::theme;
 use crate::view::{Comparison, Event, News, Purpose};
-use crate::widgets::{self, spots, Tool};
+use crate::widgets::{self, Tool, spots};
 use eframe::egui::{
-    self, pos2, vec2, Align, Align2, Button, Color32, Context, Event as Input, Frame, Id, Key, Margin, Pos2, Rect, RichText, ScrollArea, Sense, Stroke, TextEdit,
-    TopBottomPanel, Ui, ViewportCommand,
+    self, Align, Align2, Button, Color32, Context, Event as Input, Frame, Id, Key, Margin, Pos2, Rect, RichText, ScrollArea, Sense, Stroke,
+    TextEdit, TopBottomPanel, Ui, ViewportCommand, pos2, vec2,
 };
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -193,7 +193,8 @@ impl App {
     pub fn open(&mut self, paths: &[PathBuf]) {
         let dirs = paths.iter().filter(|p| p.is_dir()).count();
         // Git names this one for a file that doesn't exist on a side.
-        let nothing = |p: &Path| p == Path::new("/dev/null") || (cfg!(windows) && p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("nul")));
+        let nothing =
+            |p: &Path| p == Path::new("/dev/null") || (cfg!(windows) && p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("nul")));
         let some = |p: &PathBuf| Some(p.clone()).filter(|p| !nothing(p));
         let what = match paths {
             [] => return,
@@ -249,12 +250,22 @@ impl App {
     /// Whether a command would do anything right now.
     fn can(&self, cmd: Cmd) -> bool {
         match cmd {
-            Cmd::NewFiles | Cmd::NewThree | Cmd::NewFolders | Cmd::OpenSession | Cmd::Quit | Cmd::Options | Cmd::Filters | Cmd::Keys | Cmd::About => true,
+            Cmd::NewFiles
+            | Cmd::NewThree
+            | Cmd::NewFolders
+            | Cmd::OpenSession
+            | Cmd::Quit
+            | Cmd::Options
+            | Cmd::Filters
+            | Cmd::Keys
+            | Cmd::About => true,
             Cmd::Reopen => !self.closed.is_empty(),
             Cmd::Close => !self.tabs.is_empty(),
             Cmd::CloseOthers => self.tabs.len() > 1,
             Cmd::NextTab | Cmd::PrevTab => self.tabs.len() > 1 || (self.home && !self.tabs.is_empty()),
-            Cmd::Wrap | Cmd::Spaces | Cmd::SyncScroll | Cmd::Bigger | Cmd::Smaller | Cmd::NormalSize => matches!(self.front(), Some(View::Files(_))),
+            Cmd::Wrap | Cmd::Spaces | Cmd::SyncScroll | Cmd::Bigger | Cmd::Smaller | Cmd::NormalSize => {
+                matches!(self.front(), Some(View::Files(_)))
+            }
             _ => self.front().is_some_and(|v| v.can(cmd)),
         }
     }
@@ -592,9 +603,12 @@ impl App {
         let mut cmd = None;
         // The start page alone needs no tab.
         let tabs = !self.tabs.is_empty();
-        TopBottomPanel::top("menu").frame(Frame::none().fill(p.panel).inner_margin(Margin::symmetric(8.0, 3.0))).show_separator_line(!tabs).show(ctx, |ui| {
-            cmd = widgets::part(ui, busy, |ui| self.menus(ui));
-        });
+        TopBottomPanel::top("menu")
+            .frame(Frame::none().fill(p.panel).inner_margin(Margin::symmetric(8.0, 3.0)))
+            .show_separator_line(!tabs)
+            .show(ctx, |ui| {
+                cmd = widgets::part(ui, busy, |ui| self.menus(ui));
+            });
         if tabs {
             TopBottomPanel::top("tabs").frame(Frame::none().fill(p.panel)).show_separator_line(false).show(ctx, |ui| {
                 let c = widgets::part(ui, busy, |ui| self.tab_bar(ui, ctx));
@@ -606,9 +620,12 @@ impl App {
                 let c = widgets::part(ui, busy, |ui| self.toolbar(ui));
                 cmd = cmd.take().or(c);
             });
-            TopBottomPanel::bottom("status").frame(Frame::none().fill(p.window).inner_margin(Margin::symmetric(10.0, 4.0))).show(ctx, |ui| {
-                widgets::part(ui, busy, |ui| self.tabs[self.cur].status_line(ui));
-            });
+            TopBottomPanel::bottom("status").frame(Frame::none().fill(p.window).inner_margin(Margin::symmetric(10.0, 4.0))).show(
+                ctx,
+                |ui| {
+                    widgets::part(ui, busy, |ui| self.tabs[self.cur].status_line(ui));
+                },
+            );
         }
         egui::CentralPanel::default().frame(Frame::none().fill(p.window)).show(ctx, |ui| {
             widgets::part(ui, busy, |ui| match self.tabs.get_mut(self.cur).filter(|_| !self.home) {

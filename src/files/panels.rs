@@ -2,12 +2,14 @@
 //! questions and the status line.
 use super::*;
 use crate::icons::{self, Icon};
-use crate::text::search::{self, Hit, Query, MAX_HITS};
+use crate::text::search::{self, Hit, MAX_HITS, Query};
 use crate::text::structure::State;
 use crate::theme;
-use crate::widgets::{self, spots, Tool};
+use crate::widgets::{self, Tool, spots};
 use eframe::egui::text::{LayoutJob, TextFormat};
-use eframe::egui::{vec2, Align, Button, Color32, FontId, Frame, Key, Margin, Modifiers, RichText, ScrollArea, Sense, Stroke, TextEdit, Ui};
+use eframe::egui::{
+    Align, Button, Color32, FontId, Frame, Key, Margin, Modifiers, RichText, ScrollArea, Sense, Stroke, TextEdit, Ui, vec2,
+};
 use regex::Regex;
 
 #[derive(Default)]
@@ -70,7 +72,11 @@ impl FileView {
         let (a, b) = self.panes[self.focus].selection();
         let hits = &self.find.hits;
         // The place that is selected already has been seen.
-        let next = if forward { hits.iter().find(|h| h.0 >= b && **h != (a, b)).or(hits.first()) } else { hits.iter().rev().find(|h| h.1 <= a).or(hits.last()) };
+        let next = if forward {
+            hits.iter().find(|h| h.0 >= b && **h != (a, b)).or(hits.first())
+        } else {
+            hits.iter().rev().find(|h| h.1 <= a).or(hits.last())
+        };
         match next.copied() {
             Some((from, to)) => {
                 self.active = None;
@@ -142,7 +148,11 @@ impl FileView {
                     (&mut q.word, "Word", "Whole words only"),
                     (&mut q.regex, ".*", "Use a regular expression"),
                 ] {
-                    let b = Button::new(RichText::new(label).color(if *on { pal.accent } else { pal.soft })).fill(if *on { pal.accent_soft } else { pal.panel });
+                    let b = Button::new(RichText::new(label).color(if *on { pal.accent } else { pal.soft })).fill(if *on {
+                        pal.accent_soft
+                    } else {
+                        pal.panel
+                    });
                     let r = ui.add(b);
                     spots::note(tip, r.rect);
                     if r.on_hover_text(tip).clicked() {
@@ -221,7 +231,9 @@ impl FileView {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Structure").font(theme::bold(13.5)));
                 ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                    if widgets::tool(ui, Tool { icon: Icon::Close, label: "", tip: "Close the structure", enabled: true, on: false }).clicked() {
+                    if widgets::tool(ui, Tool { icon: Icon::Close, label: "", tip: "Close the structure", enabled: true, on: false })
+                        .clicked()
+                    {
                         self.outline = false;
                     }
                 });
@@ -234,11 +246,14 @@ impl FileView {
                         Sort::Name => "By name",
                         Sort::Kind => "By kind",
                     };
-                    egui::ComboBox::from_id_salt(self.id.with("sort")).width(86.0).selected_text(name(self.outline_sort)).show_ui(ui, |ui| {
-                        for s in [Sort::Order, Sort::Name, Sort::Kind] {
-                            ui.selectable_value(&mut self.outline_sort, s, name(s));
-                        }
-                    });
+                    egui::ComboBox::from_id_salt(self.id.with("sort")).width(86.0).selected_text(name(self.outline_sort)).show_ui(
+                        ui,
+                        |ui| {
+                            for s in [Sort::Order, Sort::Name, Sort::Kind] {
+                                ui.selectable_value(&mut self.outline_sort, s, name(s));
+                            }
+                        },
+                    );
                 });
             });
             ui.separator();
@@ -420,7 +435,8 @@ impl FileView {
         }
         match self.ask {
             Some(Ask::Overwrite(p)) => {
-                let say = format!("Another program changed “{}” after you opened it. Saving now replaces those changes.", self.panes[p].name());
+                let say =
+                    format!("Another program changed “{}” after you opened it. Saving now replaces those changes.", self.panes[p].name());
                 let answer = widgets::dialog(ctx, "The file changed", 420.0, |ui| {
                     ui.label(say);
                     widgets::answers(ui, &["Cancel", "Save anyway"])
@@ -451,7 +467,11 @@ impl FileView {
                     (c, n) => format!("{} and {}", plural(c, "conflict"), plural(n, "other change")),
                 };
                 let one = conflicts + others == 1;
-                let say = format!("{what} {} not in the merged file yet. If you accept it now, {} left out.", if one { "is" } else { "are" }, if one { "it is" } else { "they are" });
+                let say = format!(
+                    "{what} {} not in the merged file yet. If you accept it now, {} left out.",
+                    if one { "is" } else { "are" },
+                    if one { "it is" } else { "they are" }
+                );
                 let go_on = if conflicts > 0 { "Show the conflict" } else { "Merge the rest" };
                 let answer = widgets::dialog(ctx, "The merge isn't complete", 440.0, |ui| {
                     ui.label(say);

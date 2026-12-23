@@ -3,7 +3,7 @@
 //! What a side changed can only be told by the original. The merged text is no
 //! measure for it: it holds some of the changes already, and there the other
 //! side looks as if it had changed something.
-use super::diff::{meets, Block, Region};
+use super::diff::{Block, Region, meets};
 use std::ops::Range;
 
 /// A change to the original that the merged text doesn't hold yet.

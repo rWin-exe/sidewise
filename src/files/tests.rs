@@ -82,7 +82,8 @@ fn swapping_keeps_the_place() {
 /// An original and two versions of it with a few changes each. With `twins` some
 /// lines are there more than once.
 fn versions(rnd: &mut impl FnMut(usize) -> usize, twins: bool) -> [String; 3] {
-    let base: Vec<String> = (0..6 + rnd(14)).map(|i| if twins && rnd(4) == 0 { ["", "}", "x"][rnd(3)].into() } else { format!("line {i}") }).collect();
+    let base: Vec<String> =
+        (0..6 + rnd(14)).map(|i| if twins && rnd(4) == 0 { ["", "}", "x"][rnd(3)].into() } else { format!("line {i}") }).collect();
     let mut edit = |side: &str| {
         let mut v = base.clone();
         for k in 0..1 + rnd(3) {

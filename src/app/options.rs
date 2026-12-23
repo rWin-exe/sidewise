@@ -61,9 +61,19 @@ fn general(ui: &mut Ui, s: &mut Settings) {
         widgets::choice(ui, &mut s.look, l, t);
     }
     widgets::heading(ui, "Files");
-    widgets::option(ui, &mut s.watch, "Read files again when another program changes them", "Only while you have no unsaved changes there. Otherwise you are asked.");
+    widgets::option(
+        ui,
+        &mut s.watch,
+        "Read files again when another program changes them",
+        "Only while you have no unsaved changes there. Otherwise you are asked.",
+    );
     widgets::option(ui, &mut s.keep_old, "Keep the old version when saving", "As a second file with .bak at the end of its name.");
-    widgets::option(ui, &mut s.trash_replaced, "Put files that get replaced into the trash", "When folders are copied, so that you can bring them back.");
+    widgets::option(
+        ui,
+        &mut s.trash_replaced,
+        "Put files that get replaced into the trash",
+        "When folders are copied, so that you can bring them back.",
+    );
     widgets::heading(ui, "Keys");
     widgets::option(ui, &mut s.tab_moves, "The Tab key goes to the next side", "Instead of writing a tab into the text.");
 }
@@ -82,7 +92,12 @@ fn text(ui: &mut Ui, s: &mut Settings) {
     widgets::option(ui, &mut s.sync_scroll, "Scroll all sides together", "");
     widgets::option(ui, &mut s.wrap, "Wrap long lines", "");
     widgets::option(ui, &mut s.show_spaces, "Show spaces and tabs", "");
-    widgets::option(ui, &mut s.collapse_on_open, "Fold equal lines when a comparison opens", "Only the changes and a few lines around them stay visible.");
+    widgets::option(
+        ui,
+        &mut s.collapse_on_open,
+        "Fold equal lines when a comparison opens",
+        "Only the changes and a few lines around them stay visible.",
+    );
 }
 
 fn compare(ui: &mut Ui, s: &mut Settings) {
@@ -154,7 +169,11 @@ fn folders(ui: &mut Ui, s: &mut Settings) {
 fn filters(ui: &mut Ui, f: &mut FolderRules) {
     let soft = theme::of(ui).soft;
     ui.add_space(8.0);
-    ui.label(RichText::new("Separate several patterns with a semicolon. The star stands for any letters, for example *.cs; *.xml").size(12.0).color(soft));
+    ui.label(
+        RichText::new("Separate several patterns with a semicolon. The star stands for any letters, for example *.cs; *.xml")
+            .size(12.0)
+            .color(soft),
+    );
     let mut usual = false;
     for (on, text, name, hint) in [
         (&mut f.use_include, &mut f.include, "Only these files", "*.*"),
@@ -165,7 +184,9 @@ fn filters(ui: &mut Ui, f: &mut FolderRules) {
         ui.horizontal(|ui| {
             widgets::check(ui, on, name);
             if name != "Only these files" && text.is_empty() {
-                ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| usual |= widgets::link(ui, "Fill in the usual ones").clicked());
+                ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                    usual |= widgets::link(ui, "Fill in the usual ones").clicked()
+                });
             }
         });
         let field = ui.add_enabled(*on, TextEdit::singleline(text).hint_text(hint).desired_width(f32::INFINITY));
@@ -196,7 +217,9 @@ fn filters(ui: &mut Ui, f: &mut FolderRules) {
 fn standard(s: &mut Settings, page: Page) {
     let d = Settings::default();
     match page {
-        Page::General => (s.look, s.watch, s.keep_old, s.trash_replaced, s.tab_moves) = (d.look, d.watch, d.keep_old, d.trash_replaced, d.tab_moves),
+        Page::General => {
+            (s.look, s.watch, s.keep_old, s.trash_replaced, s.tab_moves) = (d.look, d.watch, d.keep_old, d.trash_replaced, d.tab_moves)
+        }
         Page::Text => {
             (s.font_size, s.tab_size, s.sync_scroll) = (d.font_size, d.tab_size, d.sync_scroll);
             (s.wrap, s.show_spaces, s.collapse_on_open) = (d.wrap, d.show_spaces, d.collapse_on_open);
@@ -244,21 +267,24 @@ impl App {
                 });
                 ui.add_space(8.0);
                 ui.vertical(|ui| {
-                    ScrollArea::vertical().id_salt(o.page as usize).max_height(height).min_scrolled_height(height).auto_shrink(false).show(ui, |ui| {
-                        let s = &mut o.st;
-                        match o.page {
-                            Page::General => general(ui, s),
-                            Page::Text => text(ui, s),
-                            Page::Compare => compare(ui, s),
-                            Page::Colors => colors(ui, s),
-                            Page::Folders => folders(ui, s),
-                            Page::Filters => filters(ui, &mut s.folders),
-                        }
-                        ui.add_space(12.0);
-                        if widgets::link(ui, "Standard values for this page").clicked() {
-                            standard(s, o.page);
-                        }
-                    });
+                    ScrollArea::vertical().id_salt(o.page as usize).max_height(height).min_scrolled_height(height).auto_shrink(false).show(
+                        ui,
+                        |ui| {
+                            let s = &mut o.st;
+                            match o.page {
+                                Page::General => general(ui, s),
+                                Page::Text => text(ui, s),
+                                Page::Compare => compare(ui, s),
+                                Page::Colors => colors(ui, s),
+                                Page::Folders => folders(ui, s),
+                                Page::Filters => filters(ui, &mut s.folders),
+                            }
+                            ui.add_space(12.0);
+                            if widgets::link(ui, "Standard values for this page").clicked() {
+                                standard(s, o.page);
+                            }
+                        },
+                    );
                 });
             });
             widgets::answers(ui, &["Cancel", "OK"])

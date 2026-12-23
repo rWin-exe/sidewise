@@ -1,5 +1,5 @@
 //! Writes a comparison as a web page or as a patch.
-use super::diff::{compare, Diff, Kind, Region, Rules, Side};
+use super::diff::{Diff, Kind, Region, Rules, Side, compare};
 use super::runs::Effort;
 use std::fmt::Write;
 use std::ops::Range;
@@ -99,7 +99,8 @@ pub fn html(r: &Report) -> String {
                 let class = if x.ignored { "" } else { region_class(x, n, p) };
                 let hard = if x.conflict { " c" } else { "" };
                 let marks = if x.ignored { vec![] } else { line_marks(r, p, l) };
-                let _ = write!(s, "<td class=\"n\">{}</td><td class=\"{class}{hard}\">{}</td>", l + 1, marked(&r.sides[p].lines[l], &marks));
+                let _ =
+                    write!(s, "<td class=\"n\">{}</td><td class=\"{class}{hard}\">{}</td>", l + 1, marked(&r.sides[p].lines[l], &marks));
             }
             s.push_str("</tr>\n");
         }
@@ -220,7 +221,9 @@ mod tests {
             colors: ["#00f", "#0f0", "#f00"].map(String::from),
         };
         let s = html(&r);
-        assert!(s.contains("a &amp; b – c") && s.contains("2 differences") && s.contains("&lt;t<b>w</b>o&gt;") && s.contains("4 equal lines"));
+        assert!(
+            s.contains("a &amp; b – c") && s.contains("2 differences") && s.contains("&lt;t<b>w</b>o&gt;") && s.contains("4 equal lines")
+        );
         assert!(!s.contains("<two>"));
     }
 
@@ -253,7 +256,8 @@ mod tests {
             if x == y {
                 continue;
             }
-            let out = std::process::Command::new("patch").args(["--quiet", "--no-backup-if-mismatch", "-F0"]).arg(&f).arg(&p).output().unwrap();
+            let out =
+                std::process::Command::new("patch").args(["--quiet", "--no-backup-if-mismatch", "-F0"]).arg(&f).arg(&p).output().unwrap();
             let now = std::fs::read_to_string(&f).unwrap_or_default();
             assert_eq!(now, y, "round {round}: {}\n{}", String::from_utf8_lossy(&out.stdout), std::fs::read_to_string(&p).unwrap());
         }

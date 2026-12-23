@@ -1,12 +1,12 @@
 //! Buttons, dialogs and notices shared by the whole program.
-use crate::command::{keys_of, Cmd};
+use crate::command::{Cmd, keys_of};
 use crate::icons::{self, Icon};
 use crate::note::{self, Note};
 use crate::paths;
 use crate::theme;
 use eframe::egui::{
-    self, pos2, vec2, Align, Align2, Area, Button, Color32, Context, Frame, Id, Key, Margin, Modifiers, Order, PopupCloseBehavior, Rect, Response, RichText,
-    Rounding, Sense, Stroke, TextEdit, TextWrapMode, Ui, UiBuilder, WidgetInfo, WidgetType,
+    self, Align, Align2, Area, Button, Color32, Context, Frame, Id, Key, Margin, Modifiers, Order, PopupCloseBehavior, Rect, Response,
+    RichText, Rounding, Sense, Stroke, TextEdit, TextWrapMode, Ui, UiBuilder, WidgetInfo, WidgetType, pos2, vec2,
 };
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -187,7 +187,9 @@ pub fn answers(ui: &mut Ui, list: &[&str]) -> Option<usize> {
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         for (n, t) in list.iter().enumerate().rev() {
             let b = if n == main {
-                egui::Button::new(RichText::new(*t).color(if ui.visuals().dark_mode { p.paper } else { Color32::WHITE })).fill(p.accent).stroke(Stroke::NONE)
+                egui::Button::new(RichText::new(*t).color(if ui.visuals().dark_mode { p.paper } else { Color32::WHITE }))
+                    .fill(p.accent)
+                    .stroke(Stroke::NONE)
             } else {
                 egui::Button::new(*t)
             };
@@ -383,7 +385,16 @@ fn select_in_file_manager(p: &Path) -> Result<(), String> {
     let letter = |b: &u8| if b.is_ascii_alphanumeric() || b"/._-~".contains(b) { (*b as char).to_string() } else { format!("%{b:02X}") };
     let uri: String = p.as_os_str().as_encoded_bytes().iter().map(letter).collect();
     let asked = std::process::Command::new("gdbus")
-        .args(["call", "--session", "--timeout", "3", "--dest", "org.freedesktop.FileManager1", "--object-path", "/org/freedesktop/FileManager1"])
+        .args([
+            "call",
+            "--session",
+            "--timeout",
+            "3",
+            "--dest",
+            "org.freedesktop.FileManager1",
+            "--object-path",
+            "/org/freedesktop/FileManager1",
+        ])
         .args(["--method", "org.freedesktop.FileManager1.ShowItems"])
         .arg(format!("['file://{uri}']"))
         .arg("")

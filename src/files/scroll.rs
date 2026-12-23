@@ -124,7 +124,11 @@ impl FileView {
                 let Some(r) = self.regions.get(i).map(|r| r.r.clone()) else { return };
                 let seen = self.visible_panes();
                 // Aim at a side that has lines there.
-                let p = if seen.contains(&self.focus) && !r[self.focus].is_empty() { self.focus } else { *seen.iter().max_by_key(|p| r[**p].len()).unwrap() };
+                let p = if seen.contains(&self.focus) && !r[self.focus].is_empty() {
+                    self.focus
+                } else {
+                    *seen.iter().max_by_key(|p| r[**p].len()).unwrap()
+                };
                 for q in if sync { vec![p] } else { seen } {
                     let row = self.rows.span(q, &r[q], self.panes[q].doc.lines.len()).0 as f32;
                     top_for(self, q, row - (h / 3.0).floor());

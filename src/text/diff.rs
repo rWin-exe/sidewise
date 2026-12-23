@@ -2,7 +2,7 @@
 //!
 //! Equal lines are matched first. Inside a changed block, similar lines are then
 //! paired by a cost table, and each pair is compared piece by piece.
-use super::runs::{match_runs, Effort, Run, MAX_COMPARE_AREA};
+use super::runs::{Effort, MAX_COMPARE_AREA, Run, match_runs};
 use super::syntax::{Span, Tok};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -377,7 +377,8 @@ impl Diff {
         let table = rules.similar_lines && n * m > 1 && n.max(m) <= MAX_COMPARE_AREA && n * m <= effort.pairs;
         let pairs: Vec<(usize, usize)> = if table {
             effort.pairs -= n * m;
-            let list = |s: &Side, r: &Range<usize>| -> Vec<Weighed> { r.clone().map(|l| weigh(&s.lines[l], s.spans_at(l), rules)).collect() };
+            let list =
+                |s: &Side, r: &Range<usize>| -> Vec<Weighed> { r.clone().map(|l| weigh(&s.lines[l], s.spans_at(l), rules)).collect() };
             pair_lines(&list(a, ra), &list(b, rb), effort)
         } else {
             (0..n.min(m)).map(|x| (x, x)).collect()
@@ -404,7 +405,6 @@ impl Diff {
             }
         }
     }
-
 }
 
 /// A line without the space around its text.

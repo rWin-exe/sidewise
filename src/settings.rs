@@ -15,12 +15,7 @@ pub struct Colors {
 
 impl Default for Colors {
     fn default() -> Self {
-        Colors {
-            modified: [0, 150, 250, 65],
-            inserted: [75, 235, 0, 65],
-            missing: [255, 80, 120, 65],
-            moved: [192, 192, 192, 60],
-        }
+        Colors { modified: [0, 150, 250, 65], inserted: [75, 235, 0, 65], missing: [255, 80, 120, 65], moved: [192, 192, 192, 60] }
     }
 }
 

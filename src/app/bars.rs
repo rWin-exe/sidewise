@@ -356,7 +356,8 @@ impl Bar<'_> {
         self.switch(ui, Icon::Spaces, "", "Show spaces and tabs", Cmd::Spaces, st.show_spaces);
         widgets::divider(ui);
         let label = if self.wide { "Ignore" } else { "" };
-        let tool = Tool { icon: Icon::Filter, label, tip: "What the comparison leaves out", enabled: true, on: st.rules.ignores_anything() };
+        let tool =
+            Tool { icon: Icon::Filter, label, tip: "What the comparison leaves out", enabled: true, on: st.rules.ignores_anything() };
         panel(ui, tool, PopupCloseBehavior::CloseOnClickOutside, |ui| rules(ui, &mut st.rules));
     }
 
@@ -390,8 +391,15 @@ impl Bar<'_> {
         self.button(ui, Icon::Right, "Copy right", "Copy the selected items to the right", Cmd::ToRight);
         let label = |t: &'static str| if self.wide { t } else { "" };
         let enabled = self.app.can(Cmd::MirrorRight);
-        let tool = Tool { icon: Icon::Mirror, label: label("Bring in line"), tip: "Copy everything, or make both sides equal", enabled, on: false };
-        let same = Tool { icon: Icon::NotEqual, label: label("Only differences"), tip: "Hide equal files", enabled: true, on: st.hide_same };
+        let tool = Tool {
+            icon: Icon::Mirror,
+            label: label("Bring in line"),
+            tip: "Copy everything, or make both sides equal",
+            enabled,
+            on: false,
+        };
+        let same =
+            Tool { icon: Icon::NotEqual, label: label("Only differences"), tip: "Hide equal files", enabled: true, on: st.hide_same };
         panel(ui, tool, PopupCloseBehavior::CloseOnClick, |ui| {
             for (t, cmd) in ALL_AT_ONCE {
                 let r = ui.selectable_label(false, t);
@@ -510,7 +518,8 @@ impl App {
                     if gone {
                         out = Some(Cmd::Close);
                     }
-                } else if widgets::tool(ui, Tool { icon: Icon::Plus, label: "", tip: "New comparison", enabled: true, on: false }).clicked() {
+                } else if widgets::tool(ui, Tool { icon: Icon::Plus, label: "", tip: "New comparison", enabled: true, on: false }).clicked()
+                {
                     self.home = true;
                 }
             });
@@ -564,7 +573,12 @@ fn tab(ui: &mut Ui, id: Id, icon: Icon, title: &str, on: bool, dot: bool) -> (bo
     } else if over {
         ui.painter().rect_filled(r, widgets::TOP_ROUND, p.hover);
     }
-    icons::draw(ui.painter(), Rect::from_center_size(pos2(r.left() + 18.0, r.center().y), vec2(16.0, 16.0)), icon, if on { p.accent } else { p.soft });
+    icons::draw(
+        ui.painter(),
+        Rect::from_center_size(pos2(r.left() + 18.0, r.center().y), vec2(16.0, 16.0)),
+        icon,
+        if on { p.accent } else { p.soft },
+    );
     let at = pos2(r.left() + 32.0, r.center().y - words.size().y / 2.0);
     ui.painter().galley(at, words, ink);
     if dot && !x.hovered() {

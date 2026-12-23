@@ -1,6 +1,6 @@
 //! What appears above the comparisons: questions, help and short messages.
 use super::*;
-use crate::command::{keys_text, shortcuts, Place};
+use crate::command::{Place, keys_text, shortcuts};
 
 pub(super) struct Help {
     /// The shortcuts, or else what this program is.
@@ -27,7 +27,9 @@ impl App {
         let merge = open.iter().find(|i| matches!(&self.tabs[**i], View::Files(v) if v.merge.is_some())).copied();
         if let Some(i) = merge {
             let answer = widgets::dialog(ctx, "The merge isn't finished", 460.0, |ui| {
-                ui.label("Another program waits for the merged file. Accept what is in the middle now, or leave the file as it is on disk?");
+                ui.label(
+                    "Another program waits for the merged file. Accept what is in the middle now, or leave the file as it is on disk?",
+                );
                 widgets::answers(ui, &["Cancel", "Leave it as it is", "Accept the result"])
             });
             match answer {
@@ -57,14 +59,19 @@ impl App {
         let title = if names.len() == 1 { "Save your changes?" } else { "Save these changes?" };
         let answer = widgets::dialog(ctx, title, 480.0, |ui| {
             let pal = theme::of(ui);
-            ui.label(if names.len() == 1 { "This file has changes that aren't saved:" } else { "These files have changes that aren't saved:" });
+            ui.label(if names.len() == 1 {
+                "This file has changes that aren't saved:"
+            } else {
+                "These files have changes that aren't saved:"
+            });
             ui.add_space(4.0);
             for (name, path) in names.iter().take(8) {
                 ui.horizontal(|ui| {
                     let (r, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
                     icons::draw(ui.painter(), r, Icon::File, pal.accent);
                     ui.label(RichText::new(name).font(theme::bold(13.0)));
-                    let dir = path.as_ref().and_then(|p| p.parent()).map_or("not saved anywhere yet".to_string(), |p| p.display().to_string());
+                    let dir =
+                        path.as_ref().and_then(|p| p.parent()).map_or("not saved anywhere yet".to_string(), |p| p.display().to_string());
                     let font = theme::text(12.0);
                     let dir = widgets::fit_path(ui, &dir, &font, ui.available_width() - 4.0);
                     ui.label(RichText::new(dir).font(font).color(pal.soft));
@@ -97,7 +104,8 @@ impl App {
         let Some(mut help) = self.help.take() else { return };
         let answer = if help.keys {
             widgets::dialog(ctx, "Shortcuts", 560.0, |ui| {
-                let field = ui.add(TextEdit::singleline(&mut help.filter).hint_text("Look for a command or a key").desired_width(f32::INFINITY));
+                let field =
+                    ui.add(TextEdit::singleline(&mut help.filter).hint_text("Look for a command or a key").desired_width(f32::INFINITY));
                 spots::note("find a shortcut", field.rect);
                 widgets::take_cursor(ui, &field);
                 ui.add_space(4.0);
@@ -110,7 +118,9 @@ impl App {
                 let soft = theme::of(ui).soft;
                 ui.label(concat!("Version ", env!("CARGO_PKG_VERSION")));
                 ui.add_space(6.0);
-                ui.label("Compares and merges files and folders side by side. Everything stays on this computer; the program never goes online.");
+                ui.label(
+                    "Compares and merges files and folders side by side. Everything stays on this computer; the program never goes online.",
+                );
                 ui.add_space(8.0);
                 ui.label(RichText::new("Built with Rust and egui. Letters: Noto Sans by the Noto project authors, Apache License 2.0; Hack and emoji-icon-font, MIT License; Ubuntu Light, Ubuntu Font Licence 1.0; Noto Emoji, SIL Open Font License 1.1.").size(12.0).color(soft));
                 widgets::answers(ui, &["Close"])
@@ -127,7 +137,8 @@ impl App {
         let what = filter.trim().to_lowercase();
         let mut any = false;
         for (place, title) in [(Place::Everywhere, "Everywhere"), (Place::Files, "In files"), (Place::Folders, "In folders")] {
-            let mut list: Vec<(String, &str)> = shortcuts().iter().filter(|s| s.place == place && !s.say.is_empty()).map(|s| (keys_text(&ctx, s), s.say)).collect();
+            let mut list: Vec<(String, &str)> =
+                shortcuts().iter().filter(|s| s.place == place && !s.say.is_empty()).map(|s| (keys_text(&ctx, s), s.say)).collect();
             if place == Place::Folders {
                 // These two arrive as letters, not as keys.
                 list.push(("Alt+*".into(), "Select changed files"));
@@ -215,7 +226,9 @@ impl App {
                         let (r, _) = ui.allocate_exact_size(vec2(17.0, 17.0), Sense::hover());
                         icons::draw(ui.painter(), r, if bad { Icon::Warn } else { Icon::Info }, if bad { pal.warn } else { pal.accent });
                         ui.add(egui::Label::new(text.as_str()).wrap());
-                        close = widgets::tool(ui, Tool { icon: Icon::Close, label: "", tip: "Close the message", enabled: true, on: false }).clicked();
+                        close =
+                            widgets::tool(ui, Tool { icon: Icon::Close, label: "", tip: "Close the message", enabled: true, on: false })
+                                .clicked();
                     });
                 });
             });

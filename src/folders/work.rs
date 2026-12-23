@@ -242,8 +242,8 @@ pub fn rename(paths: &[PathBuf], name: &str) -> Result<(), String> {
 mod tests {
     use super::super::scan::tests::{both, scan, state};
     use super::*;
-    use crate::testing::{folder, native, put};
     use crate::settings::FolderRules;
+    use crate::testing::{folder, native, put};
 
     fn at(t: &Tree, n: &str) -> usize {
         t.items.iter().position(|i| i.rel == Path::new(n)).unwrap()

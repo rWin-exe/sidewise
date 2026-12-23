@@ -31,7 +31,8 @@ impl Shot {
         if self.frames >= FRAMES && self.frames.is_multiple_of(60) {
             ctx.send_viewport_cmd(ViewportCommand::Screenshot);
         }
-        let image = ctx.input(|i| i.events.iter().find_map(|e| if let Event::Screenshot { image, .. } = e { Some(image.clone()) } else { None }));
+        let image =
+            ctx.input(|i| i.events.iter().find_map(|e| if let Event::Screenshot { image, .. } = e { Some(image.clone()) } else { None }));
         if let Some(image) = image {
             let done = write_png(&self.file, &image);
             if let Err(e) = &done {
