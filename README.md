@@ -41,9 +41,9 @@ that is searched for programs, for example `~/.local/bin`.
 A new kind of comparison implements `Comparison` from `src/view.rs` and gets a
 place in the enum `View` in `src/app.rs`; menus, tabs and closing work with it then.
 
-`cargo test` runs all tests, on Linux, Windows and macOS alike. They only write
-below `target/test-files`. Some of them use random input, and can take longer to
-find more:
+`cargo test` runs all tests, on Linux and on Windows. They only write below
+`target/test-files`. Some of them use random input, and can take longer to find
+more:
 
     MORE=50 cargo test files::tests               50 times as many texts to compare and merge
     ROUNDS=10-50 cargo test nothing_breaks        40 other ways to click and type at random
