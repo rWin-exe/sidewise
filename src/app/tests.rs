@@ -4,7 +4,21 @@ use super::*;
 use crate::picker::{ANSWERS, ASKED};
 use crate::robot::Robot;
 use crate::testing::{folder, native, put, random, read};
-use eframe::egui::{DroppedFile, RawInput, ViewportEvent, ViewportId};
+use eframe::egui::{self, OutputCommand, RawInput, ViewportEvent, ViewportId};
+
+/// A file that is let go over the window.
+#[derive(Debug)]
+struct Dropped(PathBuf);
+
+impl egui::DroppedFile for Dropped {
+    fn path(&self) -> &Path {
+        &self.0
+    }
+
+    fn bytes(&self) -> Result<Vec<u8>, String> {
+        std::fs::read(&self.0).map_err(|e| e.to_string())
+    }
+}
 
 /// A window without a screen.
 struct Desk {
@@ -83,14 +97,16 @@ impl Desk {
         if std::mem::take(&mut self.paste) {
             input.events.push(Input::Paste(self.robot.clipboard.clone()));
         }
-        input.dropped_files = self.drop.drain(..).map(|p| DroppedFile { path: Some(p), ..Default::default() }).collect();
+        input.dropped_files = self.drop.drain(..).map(|p| std::sync::Arc::new(Dropped(p)) as egui::DroppedFileHandle).collect();
         self.robot.play(&mut input);
         self.time += 1.0 / 60.0;
         let app = &mut self.app;
-        let out = self.ctx.run(input, |ctx| app.frame(ctx));
-        if !out.platform_output.copied_text.is_empty() {
-            self.copied = out.platform_output.copied_text;
-            self.robot.clipboard = self.copied.clone();
+        let out = crate::testing::draw(&self.ctx, input, |ui| app.frame(ui));
+        for c in out.platform_output.commands {
+            if let OutputCommand::CopyText(text) = c {
+                self.copied.clone_from(&text);
+                self.robot.clipboard = text;
+            }
         }
         for c in &out.viewport_output[&ViewportId::ROOT].commands {
             match c {
@@ -442,7 +458,7 @@ fn options_count_after_ok() {
     d.go("key Ctrl+Comma; click page Comparing; click Ignore upper and lower case; key Escape");
     assert!(!d.app.st.rules.ignore_case && d.app.options.is_none());
     d.go("click menu Tools; click Options…; click page Comparing; click Ignore upper and lower case; click page General; click Dark; click OK");
-    assert!(d.app.st.rules.ignore_case && d.ctx.style().visuals.dark_mode);
+    assert!(d.app.st.rules.ignore_case && d.ctx.global_style().visuals.dark_mode);
     assert_eq!(d.view().status().text, "No differences");
     d.go("key Ctrl+Comma; click page Comparing; click Standard values for this page; key Enter");
     assert!(!d.app.st.rules.ignore_case && d.app.st.look == crate::settings::Look::Dark);

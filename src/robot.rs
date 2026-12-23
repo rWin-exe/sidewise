@@ -2,7 +2,7 @@
 //! them, and test builds also for pictures of menus and dialogs. The finished
 //! program doesn't contain any of this.
 use crate::widgets::spots;
-use eframe::egui::{Event, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2, RawInput, pos2};
+use eframe::egui::{Event, Key, Modifiers, MouseWheelSource, MouseWheelUnit, PointerButton, Pos2, RawInput, TouchPhase, pos2};
 use std::collections::VecDeque;
 
 #[derive(Default)]
@@ -40,7 +40,7 @@ impl Robot {
         }
         input.time = input.time.map(|t| t + self.ahead);
         if let Some((m, events)) = self.frames.pop_front() {
-            input.modifiers = m;
+            input.events.push(Event::ModifiersChanged(m));
             input.events.extend(events);
         }
     }
@@ -97,7 +97,16 @@ impl Robot {
             }
             "wheel" => {
                 let delta = -Self::place(rest).to_vec2();
-                frame(none, vec![Event::MouseWheel { unit: MouseWheelUnit::Point, delta, modifiers: none }]);
+                frame(
+                    none,
+                    vec![Event::MouseWheel {
+                        unit: MouseWheelUnit::Point,
+                        delta,
+                        phase: TouchPhase::Move,
+                        source: MouseWheelSource::Wheel,
+                        modifiers: none,
+                    }],
+                );
                 (0..12).for_each(|_| frame(none, vec![]));
             }
             "key" => {
@@ -107,8 +116,8 @@ impl Robot {
                 while let Some(k) = keys.next() {
                     match k {
                         "Ctrl" => m = m | Modifiers::COMMAND | Modifiers::CTRL,
-                        "Shift" => m = m | Modifiers::SHIFT,
-                        "Alt" => m = m | Modifiers::ALT,
+                        "Shift" => m |= Modifiers::SHIFT,
+                        "Alt" => m |= Modifiers::ALT,
                         // "Ctrl++" ends with the key + itself.
                         "" if keys.peek().is_some() => {}
                         k => name = if k.is_empty() { "+" } else { k },

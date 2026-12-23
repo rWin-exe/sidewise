@@ -128,7 +128,6 @@ impl FileView {
             self.panes[p].disk = Disk::Same;
             match self.panes[p].doc.reload() {
                 Ok(()) => {
-                    self.letters = true;
                     if self.three() && !self.is_result(p) {
                         self.panes[p].begin();
                     }

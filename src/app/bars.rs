@@ -5,7 +5,7 @@ use crate::paths;
 use crate::settings::Look;
 use crate::text::diff::{Detail, Rules};
 use crate::text::syntax::Lang;
-use eframe::egui::{PopupCloseBehavior, TextWrapMode};
+use eframe::egui::{MenuBar, Popup, PopupCloseBehavior, TextWrapMode};
 
 /// The menus while they are being drawn: what stands in them depends on the
 /// comparison in front.
@@ -51,7 +51,7 @@ impl<'a> Menu<'a> {
         spots::note(text, r.rect);
         if r.clicked() {
             self.out = Some(cmd);
-            ui.close_menu();
+            ui.close();
         }
     }
 
@@ -92,7 +92,7 @@ impl<'a> Menu<'a> {
                 let b = ui.add(Button::new(paths::names(r)).wrap_mode(TextWrapMode::Extend));
                 if b.on_hover_text(paths::places(r, "\n")).clicked() {
                     self.again = Some(r.clone());
-                    ui.close_menu();
+                    ui.close();
                 }
             }
         });
@@ -424,12 +424,8 @@ impl Bar<'_> {
 
 /// A button that opens a small panel below itself.
 fn panel(ui: &mut Ui, tool: Tool, close: PopupCloseBehavior, add: impl FnOnce(&mut Ui)) {
-    let id = ui.id().with(tool.tip);
     let r = widgets::tool(ui, tool);
-    if r.clicked() {
-        ui.memory_mut(|m| m.toggle_popup(id));
-    }
-    egui::popup_below_widget(ui, id, &r, close, |ui| {
+    Popup::menu(&r).close_behavior(close).show(|ui| {
         ui.set_width(250.0);
         add(ui);
     });
@@ -441,7 +437,7 @@ impl App {
         // the program what is possible.
         let mut st = std::mem::take(&mut self.st);
         let mut m = Menu::new(self);
-        egui::menu::bar(ui, |ui| {
+        MenuBar::new().ui(ui, |ui| {
             // Flat until the pointer is over them.
             ui.visuals_mut().widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
             ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::NONE;
@@ -502,7 +498,7 @@ impl App {
                         let mut item = |ui: &mut Ui, on: bool, text: &str, cmd: Cmd| {
                             if ui.add_enabled(on, Button::new(text).wrap_mode(TextWrapMode::Extend)).clicked() {
                                 (show, out) = (Some(i), Some(cmd));
-                                ui.close_menu();
+                                ui.close();
                             }
                         };
                         item(ui, true, "Close", Cmd::Close);
@@ -513,7 +509,7 @@ impl App {
                     });
                 }
                 if self.home {
-                    let (_, gone, r) = tab(ui, Id::new("start tab"), Icon::Plus, "New comparison", true, false);
+                    let (_, gone, r) = tab(ui, Id::unique("start tab"), Icon::Plus, "New comparison", true, false);
                     spots::note("start tab", r.rect);
                     if gone {
                         out = Some(Cmd::Close);

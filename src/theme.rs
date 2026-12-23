@@ -1,9 +1,6 @@
 //! Colors, fonts and spacing of the whole window.
 use crate::settings::{Colors, Look, Settings};
-use eframe::egui::{self, Color32, FontData, FontDefinitions, FontFamily, FontId, Rounding, Shadow, Stroke, TextStyle, Ui, vec2};
-use std::collections::BTreeSet;
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use eframe::egui::{self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Shadow, Stroke, TextStyle, Ui, vec2};
 
 pub struct Palette {
     /// Menu, toolbar and status line.
@@ -159,78 +156,18 @@ pub fn text(size: f32) -> FontId {
     FontId::proportional(size)
 }
 
-/// Fonts for scripts the built-in ones don't have, found on this computer.
-#[derive(Default)]
-struct Extra {
-    asked: BTreeSet<char>,
-    files: Vec<(PathBuf, u32)>,
-}
-
-fn fonts(extra: &Extra) -> FontDefinitions {
+/// The program's own fonts. For letters they lack, the system's fonts are used.
+fn fonts() -> FontDefinitions {
     let mut f = FontDefinitions::default();
-    f.font_data.insert("text".into(), FontData::from_static(include_bytes!("../assets/fonts/NotoSans-Regular.ttf")));
-    f.font_data.insert("bold".into(), FontData::from_static(include_bytes!("../assets/fonts/NotoSans-SemiBold.ttf")));
+    f.font_data.insert("text".into(), FontData::from_static(include_bytes!("../assets/fonts/NotoSans-Regular.ttf")).into());
+    f.font_data.insert("bold".into(), FontData::from_static(include_bytes!("../assets/fonts/NotoSans-SemiBold.ttf")).into());
     let usual = f.families[&FontFamily::Proportional].clone();
     // The font of the compared text has arrows and signs the others lack.
     let list = |first: &str| [first.to_string()].into_iter().chain(usual.iter().cloned()).chain(["Hack".to_string()]).collect::<Vec<_>>();
     f.families.insert(FontFamily::Proportional, list("text"));
     f.families.insert(FontFamily::Name("bold".into()), list("bold"));
-    f.families.get_mut(&FontFamily::Monospace).unwrap().push("text".into());
-    for (n, (path, index)) in extra.files.iter().enumerate() {
-        if let Ok(bytes) = std::fs::read(path) {
-            let name = format!("extra{n}");
-            f.font_data.insert(name.clone(), FontData { index: *index, ..FontData::from_owned(bytes) });
-            f.families.values_mut().for_each(|v| v.push(name.clone()));
-        }
-    }
+    f.families.entry(FontFamily::Monospace).or_default().push("text".into());
     f
-}
-
-fn font_for(c: char) -> Option<(PathBuf, u32)> {
-    if cfg!(any(windows, target_os = "macos")) {
-        let dir = if cfg!(windows) { "C:\\Windows\\Fonts" } else { "/System/Library/Fonts" };
-        let names: &[&str] = match c as u32 {
-            0x3040..=0x30FF => &["msgothic.ttc", "YuGothM.ttc", "Hiragino Sans GB.ttc"],
-            0x1100..=0x11FF | 0xAC00..=0xD7FF => &["malgun.ttf", "AppleSDGothicNeo.ttc"],
-            0x2E80..=0x9FFF | 0xF900..=0xFAFF | 0xFF00..=0xFFEF | 0x20000..=0x3FFFF => {
-                &["msyh.ttc", "simsun.ttc", "Hiragino Sans GB.ttc", "PingFang.ttc"]
-            }
-            0x0900..=0x0DFF => &["Nirmala.ttf", "Nirmala.ttc", "Kohinoor.ttc"],
-            0x0E00..=0x0EFF => &["LeelawUI.ttf", "Thonburi.ttc"],
-            _ => &["segoeui.ttf", "seguisym.ttf", "Supplemental/Arial Unicode.ttf"],
-        };
-        return names.iter().map(|n| PathBuf::from(dir).join(n)).find(|p| p.is_file()).map(|p| (p, 0));
-    }
-    let ask = format!("sans-serif:charset={:x}", c as u32);
-    let out = std::process::Command::new("fc-match").args(["-f", "%{index}|%{file}", &ask]).output().ok()?;
-    let text = String::from_utf8(out.stdout).ok()?;
-    let (index, file) = text.split_once('|')?;
-    Some((PathBuf::from(file), index.parse::<u32>().unwrap_or(0) & 0xFFFF)).filter(|f| f.0.is_file())
-}
-
-fn extra(ctx: &egui::Context) -> Arc<Mutex<Extra>> {
-    ctx.data_mut(|d| d.get_temp_mut_or_default::<Arc<Mutex<Extra>>>(egui::Id::new("fonts")).clone())
-}
-
-/// Makes sure the letters of a text can be shown, loading a font if needed.
-pub fn cover(ctx: &egui::Context, letters: impl Iterator<Item = char>) {
-    let state = extra(ctx);
-    let mut state = state.lock().unwrap();
-    let new: BTreeSet<char> = letters.filter(|c| *c as u32 > 0x2FF && !state.asked.contains(c)).take(5000).collect();
-    let id = FontId::monospace(13.0);
-    let missing: Vec<char> = new.iter().copied().filter(|c| !c.is_control() && !ctx.fonts(|f| f.has_glyph(&id, *c))).collect();
-    state.asked.extend(new);
-    let known = state.files.len();
-    // One letter of each block is enough to find the font for its script.
-    let mut blocks = BTreeSet::new();
-    for c in missing.into_iter().filter(|c| blocks.insert(*c as u32 >> 8)).take(6) {
-        if let Some(f) = font_for(c).filter(|f| !state.files.contains(f)) {
-            state.files.push(f);
-        }
-    }
-    if state.files.len() > known {
-        ctx.set_fonts(fonts(&state));
-    }
 }
 
 /// Whether the desktop asks for dark windows; `None` when it doesn't say.
@@ -245,7 +182,7 @@ fn desktop_dark() -> Option<bool> {
 
 /// Applied once at the start.
 pub fn begin(ctx: &egui::Context) {
-    ctx.set_fonts(fonts(&Extra::default()));
+    ctx.set_fonts(fonts());
     // Where the window system doesn't tell, ask the desktop itself.
     let dark = desktop_dark().unwrap_or(false);
     ctx.options_mut(|o| {
@@ -267,7 +204,7 @@ pub fn begin(ctx: &egui::Context) {
         .into();
         s.spacing.button_padding = vec2(10.0, 5.0);
         s.spacing.item_spacing = vec2(8.0, 6.0);
-        s.spacing.menu_margin = egui::Margin::same(6.0);
+        s.spacing.menu_margin = egui::Margin::same(6);
         s.spacing.interact_size.y = 24.0;
         s.spacing.icon_width = 16.0;
         s.spacing.combo_height = 320.0;
@@ -296,20 +233,16 @@ fn visuals(dark: bool) -> egui::Visuals {
     v.window_fill = p.window;
     v.faint_bg_color = p.panel;
     v.extreme_bg_color = p.paper;
-    v.code_bg_color = p.panel;
     v.hyperlink_color = p.accent;
     v.warn_fg_color = p.warn;
     v.error_fg_color = p.danger;
     v.selection.bg_fill = p.select;
     v.selection.stroke = Stroke::new(1.0_f32, p.ink);
     v.window_stroke = Stroke::new(1.0_f32, p.line);
-    v.window_rounding = Rounding::same(10.0);
-    v.menu_rounding = Rounding::same(8.0);
-    v.popup_shadow =
-        Shadow { offset: vec2(0.0, 4.0), blur: 14.0, spread: 0.0, color: Color32::from_black_alpha(if dark { 110 } else { 40 }) };
-    v.window_shadow =
-        Shadow { offset: vec2(0.0, 10.0), blur: 34.0, spread: 0.0, color: Color32::from_black_alpha(if dark { 150 } else { 60 }) };
-    v.striped = false;
+    v.window_corner_radius = CornerRadius::same(10);
+    v.menu_corner_radius = CornerRadius::same(8);
+    v.popup_shadow = Shadow { offset: [0, 4], blur: 14, spread: 0, color: Color32::from_black_alpha(if dark { 110 } else { 40 }) };
+    v.window_shadow = Shadow { offset: [0, 10], blur: 34, spread: 0, color: Color32::from_black_alpha(if dark { 150 } else { 60 }) };
     v.indent_has_left_vline = false;
     let w = &mut v.widgets;
     for (s, fill, edge, ink) in [
@@ -323,7 +256,7 @@ fn visuals(dark: bool) -> egui::Visuals {
         s.weak_bg_fill = fill;
         s.bg_stroke = Stroke::new(1.0_f32, edge);
         s.fg_stroke = Stroke::new(1.0_f32, ink);
-        s.rounding = Rounding::same(6.0);
+        s.corner_radius = CornerRadius::same(6);
         s.expansion = 0.0;
     }
     v
@@ -344,11 +277,10 @@ mod tests {
     fn built_in_fonts_load() {
         let ctx = egui::Context::default();
         begin(&ctx);
-        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+        crate::testing::draw(&ctx, egui::RawInput::default(), |ui| {
             for c in "Größe → “ok” … ·–×".chars() {
-                assert!(ctx.fonts(|f| f.has_glyph(&bold(14.0), c) && f.has_glyph(&text(14.0), c)), "{c}");
+                assert!(ui.fonts_mut(|f| f.has_glyph(&bold(14.0), c) && f.has_glyph(&text(14.0), c)), "{c}");
             }
-            cover(ctx, "aé".chars());
         });
     }
 }

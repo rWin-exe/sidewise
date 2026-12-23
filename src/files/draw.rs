@@ -8,7 +8,7 @@ use crate::text::search;
 use crate::theme::{self, Palette, brighter, solid, tint};
 use crate::widgets::{self, Tool, Typed, spots};
 use eframe::egui::{
-    Align2, Color32, CursorIcon, FontId, Mesh, Pos2, Rect, Response, Sense, Shape, Stroke, Ui, UiBuilder, Vec2, pos2, vec2,
+    Align2, Color32, CursorIcon, FontId, Mesh, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2, vec2,
 };
 
 const HEAD: f32 = 36.0;
@@ -268,7 +268,7 @@ impl FileView {
     }
 
     fn wheel(&mut self, ui: &Ui, a: &Areas, texts: &[(usize, Rect)], m: &Metrics, st: &mut Settings) {
-        let (wheel, zoom, at) = ui.input(|i| (i.smooth_scroll_delta, i.zoom_delta(), i.pointer.hover_pos()));
+        let (wheel, zoom, at) = ui.input(|i| (i.smooth_scroll_delta(), i.zoom_delta(), i.pointer.hover_pos()));
         let whole = a.panes.iter().fold(a.map, |r, p| r.union(p.1).union(p.2));
         let Some(at) = at.filter(|at| whole.contains(*at) && ui.is_enabled() && ui.rect_contains_pointer(whole)) else { return };
         if zoom != 1.0 {
@@ -364,7 +364,7 @@ impl FileView {
         let mut open = false;
         let mut save = false;
         let mut past = None;
-        ui.allocate_new_ui(UiBuilder::new().max_rect(r.shrink2(vec2(6.0, 4.0))), |ui| {
+        ui.scope_builder(UiBuilder::new().max_rect(r.shrink2(vec2(6.0, 4.0))), |ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 3.0;
                 let d = &self.panes[p].doc;
@@ -379,7 +379,7 @@ impl FileView {
                     widgets::tool(ui, Tool { icon: Icon::Folder, label: "", tip: "Open a file on this side", enabled: true, on: false });
                 spots::note(format_args!("open {p}"), b.rect);
                 open = b.clicked();
-                past = widgets::past_paths(ui, self.id.with(("past", p)), &st.past_files[p]);
+                past = widgets::past_paths(ui, &st.past_files[p]);
                 if self.panes[p].doc.dirty() {
                     let (dot, resp) = ui.allocate_exact_size(vec2(12.0, 12.0), Sense::hover());
                     ui.painter().circle_filled(dot.center(), 4.0, pal.warn);
@@ -562,7 +562,7 @@ impl FileView {
             }
             for r in find.map_or(vec![], |re| search::in_line(re, line)).iter().filter(|r| covers(r)) {
                 let r = Rect::from_min_max(pos2(x_at(r.start), y + 1.0), pos2(x_at(r.end), y + m.row - 1.0));
-                on_text.rect(r, 2.0, pal.hit, Stroke::new(1.0_f32, pal.warn));
+                on_text.rect(r, 2.0, pal.hit, Stroke::new(1.0_f32, pal.warn), StrokeKind::Inside);
             }
             if sel_a < sel_b && sel_a.line <= l && l <= sel_b.line {
                 let from = if l == sel_a.line { sel_a.col.max(letters.start) } else { letters.start };
@@ -584,7 +584,14 @@ impl FileView {
     /// The blinking cursor, and letters an input method is still working on.
     fn caret(&self, ui: &Ui, on: &egui::Painter, pane: Rect, (x, y): (f32, f32), m: &Metrics, pal: &Palette) {
         let r = Rect::from_min_max(pos2(x, y + 1.0), pos2(x + 1.5, y + m.row - 1.0));
-        ui.ctx().output_mut(|o| o.ime = Some(egui::output::IMEOutput { rect: pane, cursor_rect: r }));
+        ui.ctx().output_mut(|o| {
+            o.ime = Some(egui::output::IMEOutput {
+                purpose: Default::default(),
+                rect: pane,
+                cursor_rect: r,
+                should_interrupt_composition: false,
+            })
+        });
         if !self.half_typed.is_empty() {
             let g = on.layout_no_wrap(self.half_typed.clone(), m.font.clone(), pal.ink);
             let r = Rect::from_min_size(pos2(x, y), vec2(g.size().x, m.row));
@@ -613,7 +620,7 @@ impl FileView {
         let pal = theme::of(ui);
         let resp = ui.interact(at, self.id.with(("copy", i, from)), Sense::click());
         let (fill, ink) = if resp.hovered() { (pal.accent, pal.paper) } else { (pal.paper, pal.ink) };
-        ui.painter().rect(at, 5.0, fill, Stroke::new(1.0_f32, if resp.hovered() { pal.accent } else { EDGE }));
+        ui.painter().rect(at, 5.0, fill, Stroke::new(1.0_f32, if resp.hovered() { pal.accent } else { EDGE }), StrokeKind::Inside);
         icons::draw(ui.painter(), at.shrink(2.0), arrow(self.layout, from, to), ink);
         spots::note(format_args!("copy {i} {from}"), at);
         let tip = match (self.three(), self.layout, from < to) {
@@ -804,7 +811,7 @@ impl FileView {
         let view =
             Rect::from_min_size(pos2(r.left() + 1.0, y_of(now(self)).clamp(r.top(), r.bottom() - tall)), vec2(r.width() - 2.0, tall));
         let strong = if resp.hovered() || resp.dragged() { 0.16 } else { 0.10 };
-        on.rect(view, 3.0, pal.ink.gamma_multiply(strong), Stroke::new(1.0_f32, pal.ink.gamma_multiply(0.45)));
+        on.rect(view, 3.0, pal.ink.gamma_multiply(strong), Stroke::new(1.0_f32, pal.ink.gamma_multiply(0.45)), StrokeKind::Inside);
     }
 
     /// The bar for scrolling one side sideways.

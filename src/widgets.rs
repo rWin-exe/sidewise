@@ -4,9 +4,10 @@ use crate::icons::{self, Icon};
 use crate::note::{self, Note};
 use crate::paths;
 use crate::theme;
+use eframe::egui::containers::menu::{MenuButton, MenuConfig};
 use eframe::egui::{
-    self, Align, Align2, Area, Button, Color32, Context, Frame, Id, Key, Margin, Modifiers, Order, PopupCloseBehavior, Rect, Response,
-    RichText, Rounding, Sense, Stroke, TextEdit, TextWrapMode, Ui, UiBuilder, WidgetInfo, WidgetType, pos2, vec2,
+    self, Align2, Button, Color32, Context, CornerRadius, Frame, Id, Key, Margin, Modal, Modifiers, Popup, PopupCloseBehavior, Rect,
+    Response, RichText, Role, Sense, Stroke, StrokeKind, TextEdit, TextWrapMode, Ui, UiBuilder, WidgetInfo, pos2, vec2,
 };
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -69,7 +70,7 @@ pub fn tool(ui: &mut Ui, t: Tool) -> Response {
     let words = (!t.label.is_empty()).then(|| ui.painter().layout_no_wrap(t.label.into(), theme::text(13.0), ink));
     let width = words.as_ref().map_or(28.0, |g| 34.0 + g.size().x);
     let (r, resp) = ui.allocate_exact_size(vec2(width, 28.0), if t.enabled { Sense::click() } else { Sense::hover() });
-    resp.widget_info(|| WidgetInfo::selected(WidgetType::Button, t.enabled, t.on, if t.label.is_empty() { t.tip } else { t.label }));
+    resp.widget_info(|| WidgetInfo::selected(Role::Button, t.enabled, t.on, if t.label.is_empty() { t.tip } else { t.label }));
     if ui.is_rect_visible(r) {
         let fill = if t.on || (t.enabled && resp.is_pointer_button_down_on()) {
             p.accent_soft
@@ -79,7 +80,7 @@ pub fn tool(ui: &mut Ui, t: Tool) -> Response {
             Color32::TRANSPARENT
         };
         let edge = if resp.has_focus() { Stroke::new(1.5_f32, p.accent) } else { Stroke::NONE };
-        ui.painter().rect(r, 6.0, fill, edge);
+        ui.painter().rect(r, 6.0, fill, edge, StrokeKind::Inside);
         let left = if words.is_some() { r.left() + 6.0 } else { r.center().x - 9.0 };
         icons::draw(ui.painter(), Rect::from_min_size(pos2(left, r.center().y - 9.0), vec2(18.0, 18.0)), t.icon, ink);
         if let Some(g) = words {
@@ -97,14 +98,11 @@ pub fn link(ui: &mut Ui, t: &str) -> Response {
     r
 }
 
-/// A button that opens a menu below itself.
+/// A button that opens a menu below itself. The menu stays while boxes in it are
+/// ticked; its entries close it.
 pub fn menu<R>(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui) -> R) -> Response {
-    let show = |ui: &mut Ui| {
-        let now = ui.ctx().cumulative_pass_nr();
-        ui.data_mut(|d| d.insert_temp(Id::new("open menu"), now));
-        add(ui);
-    };
-    ui.menu_button(title, show).response
+    let stays = MenuConfig::new().close_behavior(PopupCloseBehavior::CloseOnClickOutside);
+    MenuButton::new(title).config(stays).ui(ui, add).0
 }
 
 /// An entry of a menu with its keys. The menu closes when it is chosen.
@@ -113,15 +111,14 @@ pub fn item(ui: &mut Ui, enabled: bool, text: &str, cmd: Cmd) -> bool {
     let r = ui.add_enabled(enabled, Button::new(text).shortcut_text(keys).wrap_mode(TextWrapMode::Extend));
     spots::note(text, r.rect);
     if r.clicked() {
-        ui.close_menu();
+        ui.close();
     }
     r.clicked()
 }
 
-/// Whether a menu or a list was open in the last frame. It gets Escape first.
+/// Whether a menu or a list is open. It gets Escape first.
 pub fn menu_open(ctx: &Context) -> bool {
-    let drawn: Option<u64> = ctx.data(|d| d.get_temp(Id::new("open menu")));
-    drawn.is_some_and(|n| n + 1 >= ctx.cumulative_pass_nr()) || ctx.is_context_menu_open() || ctx.memory(|m| m.any_popup_open())
+    Popup::is_any_open(ctx)
 }
 
 /// A thin line between groups of buttons.
@@ -136,7 +133,7 @@ pub fn divider(ui: &mut Ui) {
 pub fn notice(ui: &mut Ui, warn: bool, stays: bool, text: &str, buttons: &[&str]) -> Option<usize> {
     let p = theme::of(ui);
     let mut out = None;
-    Frame::none().fill(if warn { p.warn_soft } else { p.accent_soft }).inner_margin(Margin::symmetric(10.0, 3.0)).show(ui, |ui| {
+    Frame::NONE.fill(if warn { p.warn_soft } else { p.accent_soft }).inner_margin(Margin::symmetric(10, 3)).show(ui, |ui| {
         ui.horizontal(|ui| {
             let (r, _) = ui.allocate_exact_size(vec2(17.0, 17.0), Sense::hover());
             icons::draw(ui.painter(), r, if warn { Icon::Warn } else { Icon::Info }, if warn { p.warn } else { p.accent });
@@ -159,22 +156,18 @@ pub fn notice(ui: &mut Ui, warn: bool, stays: bool, text: &str, buttons: &[&str]
 
 /// A dialog in the middle of the window; everything behind it is out of reach.
 pub fn dialog<R>(ctx: &Context, title: &str, width: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
-    let screen = ctx.screen_rect();
-    let dark = ctx.style().visuals.dark_mode;
-    Area::new(Id::new("behind")).order(Order::Middle).fixed_pos(screen.min).show(ctx, |ui| {
-        let r = ui.allocate_rect(screen, Sense::click_and_drag());
-        ui.painter().rect_filled(r.rect, 0.0, Color32::from_black_alpha(if dark { 110 } else { 50 }));
-    });
-    let area = Area::new(Id::new(("dialog", title))).order(Order::Foreground).anchor(Align2::CENTER_CENTER, [0.0, -10.0]);
-    let shown = area.show(ctx, |ui| {
-        Frame::window(ui.style()).inner_margin(Margin::same(20.0)).show(ui, |ui| {
-            ui.set_width(width.min(screen.width() - 60.0).max(40.0));
+    let style = ctx.global_style();
+    let room = ctx.content_rect().width() - 60.0;
+    Modal::new(Id::unique(("dialog", title)))
+        .frame(Frame::window(&style).inner_margin(Margin::same(20)))
+        .backdrop_color(Color32::from_black_alpha(if style.visuals.dark_mode { 110 } else { 50 }))
+        .show(ctx, |ui| {
+            ui.set_width(width.min(room).max(40.0));
             ui.label(RichText::new(title).font(theme::bold(16.0)));
             ui.add_space(6.0);
             add(ui)
         })
-    });
-    shown.inner.inner
+        .inner
 }
 
 /// The buttons below a dialog, the most likely answer on the right. Enter
@@ -252,7 +245,7 @@ pub fn option(ui: &mut Ui, on: &mut bool, name: &str, more: &str) -> Response {
 
 /// Fits a path into a width by leaving out its middle.
 pub fn fit_path(ui: &Ui, path: &str, font: &egui::FontId, width: f32) -> String {
-    let wide = |s: &str| ui.fonts(|f| s.chars().map(|c| f.glyph_width(font, c)).sum::<f32>());
+    let wide = |s: &str| ui.fonts_mut(|f| s.chars().map(|c| f.glyph_width(font, c)).sum::<f32>());
     if wide(path) <= width {
         return path.to_string();
     }
@@ -284,7 +277,7 @@ pub enum Typed {
 /// A field that shows a path and takes another one with Enter. While nobody types,
 /// the middle of a long path is left out, because its end matters most.
 pub fn path_field(ui: &mut Ui, id: Id, text: &mut String, hint: &str) -> (Response, Option<Typed>) {
-    let field = |t| TextEdit::singleline(t).id(id).hint_text(hint).desired_width(f32::INFINITY).vertical_align(Align::Center);
+    let field = |t| TextEdit::singleline(t).id(id).hint_text(hint).desired_width(f32::INFINITY).align(Align2::LEFT_CENTER);
     if !ui.memory(|m| m.has_focus(id)) {
         let font = egui::TextStyle::Body.resolve(ui.style());
         let mut short = fit_path(ui, text, &font, ui.available_width() - 12.0);
@@ -305,13 +298,10 @@ pub fn path_field(ui: &mut Ui, id: Id, text: &mut String, hint: &str) -> (Respon
 }
 
 /// A small button next to a path that lists those used there before.
-pub fn past_paths(ui: &mut Ui, id: Id, list: &[PathBuf]) -> Option<PathBuf> {
+pub fn past_paths(ui: &mut Ui, list: &[PathBuf]) -> Option<PathBuf> {
     let b = tool(ui, Tool { icon: Icon::ChevronDown, label: "", tip: "Paths used before", enabled: !list.is_empty(), on: false });
-    if b.clicked() {
-        ui.memory_mut(|m| m.toggle_popup(id));
-    }
     let mut out = None;
-    egui::popup_below_widget(ui, id, &b, PopupCloseBehavior::CloseOnClick, |ui| {
+    Popup::menu(&b).width(460.0).show(|ui| {
         ui.set_width(460.0);
         ui.spacing_mut().item_spacing.y = 1.0;
         for p in list {
@@ -420,7 +410,7 @@ fn launch(c: &mut std::process::Command) -> Result<(), String> {
 }
 
 /// Corners of a panel that touches the bar below it.
-pub const TOP_ROUND: Rounding = Rounding { nw: 7.0, ne: 7.0, sw: 0.0, se: 0.0 };
+pub const TOP_ROUND: CornerRadius = CornerRadius { nw: 7, ne: 7, sw: 0, se: 0 };
 
 #[cfg(test)]
 mod tests {
@@ -430,8 +420,8 @@ mod tests {
     fn paths_are_shortened() {
         let ctx = Context::default();
         theme::begin(&ctx);
-        let _ = ctx.run(egui::RawInput::default(), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
+        crate::testing::draw(&ctx, egui::RawInput::default(), |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
                 let long = "/home/somebody/projects/a very long folder name/another one/file.txt";
                 let s = fit_path(ui, long, &theme::text(13.0), 200.0);
                 assert!(s.contains('…') && s.ends_with("file.txt") && s.starts_with("/home"));

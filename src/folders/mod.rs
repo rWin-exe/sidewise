@@ -141,8 +141,6 @@ pub struct FolderView {
     scrolled: f32,
     /// What is selected, in words, and what that belongs to.
     summary: (u64, String),
-    /// Letters the fonts may not have yet.
-    letters: bool,
     /// Where the right side begins on screen.
     middle: f32,
     pub wants: Option<(Pick, Purpose)>,
@@ -158,7 +156,7 @@ impl FolderView {
         static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let show = |p: &PathBuf| p.display().to_string();
         FolderView {
-            id: egui::Id::new(("folders", COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))),
+            id: egui::Id::unique(("folders", COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))),
             typed: [show(&l), show(&r)],
             roots: [l, r],
             tree: Tree::default(),
@@ -184,7 +182,6 @@ impl FolderView {
             fresh: false,
             scrolled: 0.0,
             summary: (0, String::new()),
-            letters: false,
             middle: 0.0,
             wants: None,
             message: None,
@@ -305,7 +302,6 @@ impl FolderView {
             [0, 1].map(|s| (1..items.len()).filter(|i| items[*i].side[s].is_some() && names[s].contains(&items[*i].rel)).collect());
         [self.cursor, self.anchor] = at.map(|a| a.and_then(|a| items.iter().position(|i| i.rel == a)).unwrap_or(0));
         self.turn += 1;
-        self.letters = true;
         self.find.seen = None;
         self.find.hits.clear();
     }
@@ -653,15 +649,6 @@ impl FolderView {
             None => self.message = Some(format!("Nothing found for “{}”.", self.find.text).into()),
         }
     }
-
-    /// Letters of the names for the search for fonts, once after listing.
-    fn new_letters(&mut self) -> Vec<char> {
-        if !std::mem::take(&mut self.letters) {
-            return vec![];
-        }
-        let names = self.tree.items.iter().filter(|i| !i.name.is_ascii()).take(20_000);
-        names.flat_map(|i| i.name.chars().filter(|c| !c.is_ascii())).collect::<BTreeSet<char>>().into_iter().collect()
-    }
 }
 
 impl Comparison for FolderView {
@@ -889,7 +876,7 @@ impl Comparison for FolderView {
     }
 
     fn news(&mut self) -> News {
-        News { note: self.message.take(), wants: self.wants.take(), events: std::mem::take(&mut self.events), letters: self.new_letters() }
+        News { note: self.message.take(), wants: self.wants.take(), events: std::mem::take(&mut self.events) }
     }
 
     /// Another part of the program saved this file.

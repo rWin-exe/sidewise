@@ -25,7 +25,7 @@ mod view;
 mod when;
 mod widgets;
 
-use eframe::egui::{Context, ViewportBuilder};
+use eframe::egui::{Ui, ViewportBuilder};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI32, Ordering};
 
@@ -40,8 +40,9 @@ struct Running {
 }
 
 impl eframe::App for Running {
-    fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
-        self.app.frame(ctx);
+    fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
+        self.app.frame(ui);
+        let ctx = ui.ctx();
         self.code.store(self.app.code, Ordering::Relaxed);
         if let Some(s) = &mut self.shot {
             #[cfg(debug_assertions)]
@@ -54,7 +55,7 @@ impl eframe::App for Running {
 
     /// In test builds the robot can use the window: for pictures of dialogs.
     #[cfg(debug_assertions)]
-    fn raw_input_hook(&mut self, _: &Context, input: &mut eframe::egui::RawInput) {
+    fn raw_input_hook(&mut self, _: &eframe::egui::Context, input: &mut eframe::egui::RawInput) {
         if self.shot.as_ref().is_some_and(|s| s.settled()) {
             self.robot.play(input);
         }
@@ -131,7 +132,8 @@ fn main() {
         }
     }
     #[allow(unused_mut)]
-    let mut options = eframe::NativeOptions { viewport: view, vsync: !taking, ..Default::default() };
+    let mut options = eframe::NativeOptions { viewport: view, ..Default::default() };
+    options.glow_options.vsync = !taking;
     #[cfg(target_os = "macos")]
     if taking {
         options.event_loop_builder = Some(Box::new(|b| {

@@ -243,7 +243,7 @@ impl App {
         let Some(mut o) = self.options.take() else { return };
         let answer = widgets::dialog(ctx, "Options", 660.0, |ui| {
             let pal = theme::of(ui);
-            let height = (ctx.screen_rect().height() - 210.0).clamp(200.0, 520.0);
+            let height = (ctx.content_rect().height() - 210.0).clamp(200.0, 520.0);
             ui.horizontal_top(|ui| {
                 ui.vertical(|ui| {
                     ui.set_width(150.0);
@@ -252,7 +252,7 @@ impl App {
                     for (page, icon, name) in PAGES {
                         let on = o.page == page;
                         let (r, resp) = ui.allocate_exact_size(vec2(146.0, 30.0), Sense::click());
-                        resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, on, name));
+                        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, on, name));
                         spots::note(format_args!("page {name}"), r);
                         let ink = if on { pal.accent } else { pal.ink };
                         if on || resp.hovered() || resp.has_focus() {

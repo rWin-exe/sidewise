@@ -121,7 +121,7 @@ impl FileView {
             })
         };
         let (mut step, mut one, mut all) = (None, false, false);
-        Frame::none().fill(pal.panel).inner_margin(Margin::symmetric(10.0, 5.0)).show(ui, |ui| {
+        Frame::NONE.fill(pal.panel).inner_margin(Margin::symmetric(10, 5)).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 let (r, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
@@ -226,8 +226,8 @@ impl FileView {
         let pal = theme::of(ui);
         let mut jump = None;
         let mut alone = None;
-        let frame = Frame::none().fill(pal.window).inner_margin(Margin::symmetric(8.0, 8.0));
-        egui::SidePanel::left(self.id.with("outline")).frame(frame).default_width(280.0).width_range(180.0..=600.0).show_inside(ui, |ui| {
+        let frame = Frame::NONE.fill(pal.window).inner_margin(Margin::symmetric(8, 8));
+        egui::Panel::left(self.id.with("outline")).frame(frame).default_size(280.0).size_range(180.0..=600.0).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Structure").font(theme::bold(13.5)));
                 ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
@@ -299,7 +299,7 @@ impl FileView {
                         spots::note("Compare only this part", item.rect);
                         if item.clicked() {
                             alone = both.map(|b| (r.name.clone(), b));
-                            ui.close_menu();
+                            ui.close();
                         }
                     });
                 }
@@ -519,7 +519,7 @@ impl FileView {
                             if ui.selectable_label(l == lang, l.name()).clicked() {
                                 self.panes[self.focus].lang = l;
                                 self.panes[self.focus].colors = None;
-                                ui.close_menu();
+                                ui.close();
                             }
                         }
                     });
@@ -534,7 +534,7 @@ impl FileView {
                         spots::note(e.name(), r.rect);
                         if r.clicked() {
                             self.set_enc(e);
-                            ui.close_menu();
+                            ui.close();
                         }
                     }
                 });
@@ -546,7 +546,7 @@ impl FileView {
                         spots::note(e.name(), r.rect);
                         if r.clicked() {
                             self.set_eol(e);
-                            ui.close_menu();
+                            ui.close();
                         }
                     }
                 });

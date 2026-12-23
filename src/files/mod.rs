@@ -213,8 +213,6 @@ pub struct FileView {
     lines_only: bool,
     zoom: f32,
     map_grab: f32,
-    /// Letters the fonts may not have yet.
-    letters: bool,
     /// Where the sides were drawn.
     places: Vec<(usize, Rect)>,
 }
@@ -231,7 +229,7 @@ impl FileView {
         static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let n = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let mut v = FileView {
-            id: egui::Id::new(("files", n)),
+            id: egui::Id::unique(("files", n)),
             panes: docs.into_iter().map(Pane::new).collect(),
             diffs: vec![],
             regions: vec![],
@@ -284,7 +282,6 @@ impl FileView {
             lines_only: false,
             zoom: 1.0,
             map_grab: 0.0,
-            letters: true,
             places: vec![],
         };
         if v.three() {
@@ -436,7 +433,6 @@ impl FileView {
         self.top = Default::default();
         self.first = true;
         self.focus = p;
-        self.letters = true;
         self.hidden.clear();
         self.unfolded.clear();
         if p == 1 {
@@ -696,15 +692,6 @@ impl FileView {
             self.panes[self.focus].doc.set_enc(e);
         }
     }
-
-    /// Letters of the texts for the search for fonts, once after loading.
-    fn new_letters(&mut self) -> Vec<char> {
-        if !std::mem::take(&mut self.letters) {
-            return vec![];
-        }
-        let all = self.panes.iter().filter(|p| !p.doc.binary).flat_map(|p| p.doc.lines.iter()).filter(|l| !l.is_ascii());
-        all.take(20_000).flat_map(|l| l.chars().filter(|c| !c.is_ascii()).take(400)).collect::<BTreeSet<char>>().into_iter().collect()
-    }
 }
 
 impl Comparison for FileView {
@@ -950,7 +937,7 @@ impl Comparison for FileView {
     }
 
     fn news(&mut self) -> News {
-        News { note: self.message.take(), wants: self.wants.take(), events: std::mem::take(&mut self.events), letters: self.new_letters() }
+        News { note: self.message.take(), wants: self.wants.take(), events: std::mem::take(&mut self.events) }
     }
 
     /// Whether something would be lost by closing this now.

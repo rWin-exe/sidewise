@@ -19,8 +19,8 @@ use crate::theme;
 use crate::view::{Comparison, Event, News, Purpose};
 use crate::widgets::{self, Tool, spots};
 use eframe::egui::{
-    self, Align, Align2, Button, Color32, Context, Event as Input, Frame, Id, Key, Margin, Pos2, Rect, RichText, ScrollArea, Sense, Stroke,
-    TextEdit, TopBottomPanel, Ui, ViewportCommand, pos2, vec2,
+    self, Align, Align2, Button, Color32, Context, Event as Input, Frame, Id, Key, Margin, Panel, Pos2, Rect, RichText, ScrollArea, Sense,
+    Stroke, StrokeKind, TextEdit, Ui, ViewportCommand, pos2, vec2,
 };
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -486,7 +486,7 @@ impl App {
     fn drops(&mut self, ctx: &Context) {
         let (new, at) = ctx.input(|i| {
             let at = i.events.iter().rev().find_map(|e| if let Input::PointerMoved(p) = e { Some(*p) } else { None });
-            (i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect::<Vec<_>>(), at)
+            (i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect::<Vec<_>>(), at)
         });
         if !new.is_empty() {
             self.dropped.get_or_insert((vec![], Instant::now())).0.extend(new);
@@ -504,10 +504,8 @@ impl App {
     /// Hears what the comparisons have to tell.
     fn news(&mut self, ctx: &Context) {
         let all: Vec<(Id, News)> = self.tabs.iter_mut().map(|t| (t.id(), t.news())).collect();
-        let mut letters = vec![];
         for (id, news) in all {
             news.note.into_iter().for_each(|n| self.say(n));
-            letters.extend(news.letters);
             if let Some((pick, why)) = news.wants {
                 self.ask(pick, For::Tab(id, why), ctx);
             }
@@ -516,9 +514,6 @@ impl App {
             }
         }
         note::collect().into_iter().for_each(|n| self.say(n));
-        if !letters.is_empty() {
-            theme::cover(ctx, letters.into_iter());
-        }
     }
 
     /// Something happened in a comparison that concerns the others.
@@ -544,7 +539,7 @@ impl App {
     /// Notes how large the window is, for the next start.
     fn note_place(&mut self, ctx: &Context) {
         let full = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
-        let size = ctx.screen_rect().size();
+        let size = ctx.content_rect().size();
         let was = self.place.or(self.st.place).map_or([size.x, size.y], |p| p.size);
         self.place = Some(Place { size: if full { was } else { [size.x, size.y] }, full });
     }
@@ -582,7 +577,8 @@ impl App {
         self.tabs.iter().for_each(|t| t.check());
     }
 
-    pub fn frame(&mut self, ctx: &Context) {
+    pub fn frame(&mut self, ui: &mut Ui) {
+        let ctx = &ui.ctx().clone();
         theme::apply(ctx, &self.st);
         if ctx.input(|i| i.viewport().close_requested()) && !self.quitting && self.tabs.iter().any(|t| t.unsaved() || t.working()) {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
@@ -599,35 +595,32 @@ impl App {
         }
 
         let busy = self.busy();
-        let p = theme::palette(ctx.style().visuals.dark_mode);
+        let p = theme::palette(ctx.global_style().visuals.dark_mode);
         let mut cmd = None;
         // The start page alone needs no tab.
         let tabs = !self.tabs.is_empty();
-        TopBottomPanel::top("menu")
-            .frame(Frame::none().fill(p.panel).inner_margin(Margin::symmetric(8.0, 3.0)))
-            .show_separator_line(!tabs)
-            .show(ctx, |ui| {
+        Panel::top("menu").frame(Frame::NONE.fill(p.panel).inner_margin(Margin::symmetric(8, 3))).show_separator_line(!tabs).show(
+            ui,
+            |ui| {
                 cmd = widgets::part(ui, busy, |ui| self.menus(ui));
-            });
+            },
+        );
         if tabs {
-            TopBottomPanel::top("tabs").frame(Frame::none().fill(p.panel)).show_separator_line(false).show(ctx, |ui| {
+            Panel::top("tabs").frame(Frame::NONE.fill(p.panel)).show_separator_line(false).show(ui, |ui| {
                 let c = widgets::part(ui, busy, |ui| self.tab_bar(ui, ctx));
                 cmd = cmd.take().or(c);
             });
         }
         if self.front().is_some() {
-            TopBottomPanel::top("tools").frame(Frame::none().fill(p.window).inner_margin(Margin::symmetric(8.0, 5.0))).show(ctx, |ui| {
+            Panel::top("tools").frame(Frame::NONE.fill(p.window).inner_margin(Margin::symmetric(8, 5))).show(ui, |ui| {
                 let c = widgets::part(ui, busy, |ui| self.toolbar(ui));
                 cmd = cmd.take().or(c);
             });
-            TopBottomPanel::bottom("status").frame(Frame::none().fill(p.window).inner_margin(Margin::symmetric(10.0, 4.0))).show(
-                ctx,
-                |ui| {
-                    widgets::part(ui, busy, |ui| self.tabs[self.cur].status_line(ui));
-                },
-            );
+            Panel::bottom("status").frame(Frame::NONE.fill(p.window).inner_margin(Margin::symmetric(10, 4))).show(ui, |ui| {
+                widgets::part(ui, busy, |ui| self.tabs[self.cur].status_line(ui));
+            });
         }
-        egui::CentralPanel::default().frame(Frame::none().fill(p.window)).show(ctx, |ui| {
+        egui::CentralPanel::default().frame(Frame::NONE.fill(p.window)).show(ui, |ui| {
             widgets::part(ui, busy, |ui| match self.tabs.get_mut(self.cur).filter(|_| !self.home) {
                 Some(v) => v.ui(ui, &mut self.st),
                 None => cmd = cmd.take().or(self.start_page(ui)),

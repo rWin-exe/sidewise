@@ -43,8 +43,6 @@ pub struct News {
     pub note: Option<Note>,
     pub wants: Option<(Pick, Purpose)>,
     pub events: Vec<Event>,
-    /// Letters the fonts may not have yet.
-    pub letters: Vec<char>,
 }
 
 pub trait Comparison {

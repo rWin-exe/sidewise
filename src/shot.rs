@@ -1,5 +1,5 @@
 //! `--screenshot`: draws as usual for a while, saves a picture and ends.
-use eframe::egui::{ColorImage, Context, Event, ViewportCommand};
+use eframe::egui::{ColorImage, Context, ScreenshotCallback, ViewportCommand};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -29,16 +29,14 @@ impl Shot {
         ctx.request_repaint();
         // Ask again now and then, in case the first request got lost.
         if self.frames >= FRAMES && self.frames.is_multiple_of(60) {
-            ctx.send_viewport_cmd(ViewportCommand::Screenshot);
-        }
-        let image =
-            ctx.input(|i| i.events.iter().find_map(|e| if let Event::Screenshot { image, .. } = e { Some(image.clone()) } else { None }));
-        if let Some(image) = image {
-            let done = write_png(&self.file, &image);
-            if let Err(e) = &done {
-                eprintln!("Can't write {}: {e}", self.file.display());
-            }
-            std::process::exit(done.is_err() as i32);
+            let file = self.file.clone();
+            ctx.send_viewport_cmd(ViewportCommand::Screenshot(ScreenshotCallback::new(move |image| {
+                let done = write_png(&file, &image);
+                if let Err(e) = &done {
+                    eprintln!("Can't write {}: {e}", file.display());
+                }
+                std::process::exit(done.is_err() as i32);
+            })));
         }
         if self.begun.elapsed() > Duration::from_secs(40) {
             eprintln!("No picture arrived.");
@@ -52,10 +50,11 @@ fn write_png(file: &Path, img: &ColorImage) -> Result<(), String> {
         std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
     }
     let f = std::fs::File::create(file).map_err(|e| e.to_string())?;
-    let mut e = png::Encoder::new(std::io::BufWriter::new(f), img.size[0] as u32, img.size[1] as u32);
+    let [width, height] = img.resolution();
+    let mut e = png::Encoder::new(std::io::BufWriter::new(f), width as u32, height as u32);
     e.set_color(png::ColorType::Rgba);
     e.set_depth(png::BitDepth::Eight);
-    let bytes: Vec<u8> = img.pixels.iter().flat_map(|p| [p.r(), p.g(), p.b(), 255]).collect();
+    let bytes: Vec<u8> = img.pixels().iter().flat_map(|p| [p.r(), p.g(), p.b(), 255]).collect();
     let mut w = e.write_header().map_err(|e| e.to_string())?;
     w.write_image_data(&bytes).map_err(|e| e.to_string())?;
     w.finish().map_err(|e| e.to_string())

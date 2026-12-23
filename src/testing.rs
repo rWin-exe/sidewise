@@ -1,4 +1,5 @@
 //! What the tests share: a place for their files, and numbers that look random.
+use eframe::egui;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -60,4 +61,12 @@ pub fn random(seed: u64) -> impl FnMut(usize) -> usize {
 /// how many times as many.
 pub fn rounds(n: usize) -> usize {
     n * std::env::var("MORE").ok().and_then(|m| m.parse().ok()).unwrap_or(1)
+}
+
+/// Draws one frame without a screen.
+pub fn draw(ctx: &egui::Context, input: egui::RawInput, add: impl FnMut(&mut egui::Ui)) -> egui::FullOutput {
+    let mut out = ctx.run_ui(input, add);
+    // The letters would be painted by the graphics card, and there is none.
+    out.textures_delta.clear();
+    out
 }

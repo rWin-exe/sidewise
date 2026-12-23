@@ -8,7 +8,7 @@ use crate::when::date_text;
 use crate::widgets::{self, Tool, Typed, spots};
 use eframe::egui::{
     Align, Align2, Color32, Event as Input, EventFilter, FontId, Frame, Key, Margin, Rect, Response, RichText, ScrollArea, Sense, Stroke,
-    TextEdit, Ui, UiBuilder, Vec2, pos2, vec2,
+    StrokeKind, TextEdit, Ui, UiBuilder, Vec2, pos2, vec2,
 };
 use std::sync::atomic::Ordering;
 
@@ -107,7 +107,7 @@ impl FolderView {
                 resp.context_menu(|ui| menu = self.menu(ui, i));
             }
         });
-        self.scrolled = out.state.offset.y;
+        self.scrolled = out.state.clamped_offset().y;
         let line = Stroke::new(1.0_f32, pal.line);
         ui.painter().vline(area.left() + half, area.y_range(), line);
         ui.painter().vline(area.left() + half + MID, area.y_range(), line);
@@ -144,7 +144,7 @@ impl FolderView {
         }
         let mut open = false;
         let mut go = None;
-        ui.allocate_new_ui(UiBuilder::new().max_rect(r.shrink2(vec2(6.0, 4.0))), |ui| {
+        ui.scope_builder(UiBuilder::new().max_rect(r.shrink2(vec2(6.0, 4.0))), |ui| {
             ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                 if self.working() {
                     ui.disable();
@@ -160,7 +160,7 @@ impl FolderView {
                 if widgets::tool(ui, tool).clicked() {
                     go = up;
                 }
-                let past = widgets::past_paths(ui, self.id.with(("past", side)), &st.past_folders[side]);
+                let past = widgets::past_paths(ui, &st.past_folders[side]);
                 go = past.or(go.take());
                 let id = self.path_id(side);
                 let hint = if widgets::can_drop() { "Choose, type or drop a folder" } else { "Choose or type a folder" };
@@ -247,7 +247,7 @@ impl FolderView {
                 on.rect_filled(cell, 0.0, pal.select.gamma_multiply(if self.side == side { 0.8 } else { 0.5 }));
             }
             if self.cursor == i && self.side == side && ui.memory(|m| m.has_focus(self.list_id())) {
-                on.rect_stroke(cell.shrink(0.5), 0.0, Stroke::new(1.0_f32, pal.accent));
+                on.rect_stroke(cell.shrink(0.5), 0.0, Stroke::new(1.0_f32, pal.accent), StrokeKind::Inside);
             }
             let Some(m) = &it.side[side] else { continue };
             let x = left + 8.0 + depth as f32 * DEEP;
@@ -492,7 +492,7 @@ impl FolderView {
         let pal = theme::of(ui);
         let ctx = ui.ctx().clone();
         let mut step = None;
-        Frame::none().fill(pal.panel).inner_margin(Margin::symmetric(10.0, 5.0)).show(ui, |ui| {
+        Frame::NONE.fill(pal.panel).inner_margin(Margin::symmetric(10, 5)).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 let (r, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
@@ -641,7 +641,7 @@ impl FolderView {
                         .font(theme::bold(13.0))
                         .color(theme::of(ui).danger),
                 );
-                let height = (ctx.screen_rect().height() - 300.0).clamp(60.0, 320.0);
+                let height = (ctx.content_rect().height() - 300.0).clamp(60.0, 320.0);
                 ScrollArea::vertical().max_height(height).auto_shrink([false, true]).show(ui, |ui| {
                     for f in done.failed.iter().take(200) {
                         ui.add(egui::Label::new(f).wrap());
@@ -670,7 +670,7 @@ impl FolderView {
 
     /// The field for a name, and below it why the last one couldn't be used.
     fn name_field(ui: &mut Ui, text: &mut String, fresh: bool, wrong: &Option<String>) {
-        let id = ui.id().with("name");
+        let id = ui.scope_id().with("name");
         let field = ui.add(TextEdit::singleline(text).id(id).desired_width(f32::INFINITY));
         spots::note("name", field.rect);
         if fresh {

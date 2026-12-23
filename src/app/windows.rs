@@ -109,7 +109,7 @@ impl App {
                 spots::note("find a shortcut", field.rect);
                 widgets::take_cursor(ui, &field);
                 ui.add_space(4.0);
-                let height = (ctx.screen_rect().height() - 260.0).clamp(160.0, 520.0);
+                let height = (ctx.content_rect().height() - 260.0).clamp(160.0, 520.0);
                 ScrollArea::vertical().max_height(height).auto_shrink(false).show(ui, |ui| Self::key_list(ui, &help.filter));
                 widgets::answers(ui, &["Close"])
             })
@@ -169,7 +169,7 @@ impl App {
         if files.is_empty() || self.busy() {
             return;
         }
-        let pal = theme::palette(ctx.style().visuals.dark_mode);
+        let pal = theme::palette(ctx.global_style().visuals.dark_mode);
         let here = self.front().and_then(|v| v.welcomes(&files[0]));
         let say = match (files.len(), here) {
             (1, Some(say)) => say,
@@ -178,12 +178,12 @@ impl App {
             (2 | 3, _) => "Drop to compare them",
             _ => "Only two or three files, or two folders, can be compared",
         };
-        let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, Id::new("drop")));
-        let screen = ctx.screen_rect();
-        p.rect(screen.shrink(6.0), 10.0, pal.accent.gamma_multiply(0.12), Stroke::new(2.0_f32, pal.accent));
+        let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, Id::unique("drop")));
+        let screen = ctx.content_rect();
+        p.rect(screen.shrink(6.0), 10.0, pal.accent.gamma_multiply(0.12), Stroke::new(2.0_f32, pal.accent), StrokeKind::Inside);
         let words = p.layout_no_wrap(say.into(), theme::bold(17.0), pal.ink);
         let r = Rect::from_center_size(screen.center(), words.size() + vec2(48.0, 30.0));
-        p.rect(r, 10.0, pal.paper, Stroke::new(1.0_f32, pal.accent));
+        p.rect(r, 10.0, pal.paper, Stroke::new(1.0_f32, pal.accent), StrokeKind::Inside);
         p.galley(r.center() - words.size() / 2.0, words, pal.ink);
     }
 
@@ -194,8 +194,8 @@ impl App {
             return;
         }
         let mut stop = false;
-        egui::Area::new(Id::new("waiting")).order(egui::Order::Foreground).anchor(Align2::CENTER_BOTTOM, [0.0, -84.0]).show(ctx, |ui| {
-            Frame::popup(ui.style()).inner_margin(Margin::symmetric(14.0, 9.0)).show(ui, |ui| {
+        egui::Area::new(Id::unique("waiting")).order(egui::Order::Foreground).anchor(Align2::CENTER_BOTTOM, [0.0, -84.0]).show(ctx, |ui| {
+            Frame::popup(ui.style()).inner_margin(Margin::symmetric(14, 9)).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.add(egui::Spinner::new().size(14.0));
                     ui.label("Waiting for the file dialog. It may be behind this window.");
@@ -216,20 +216,30 @@ impl App {
         let left = time - at.elapsed().as_secs_f32();
         let mut close = left <= 0.0;
         if !close {
-            egui::Area::new(Id::new("toast")).order(egui::Order::Foreground).anchor(Align2::CENTER_BOTTOM, [0.0, -40.0]).show(ctx, |ui| {
-                let pal = theme::of(ui);
-                Frame::popup(ui.style()).inner_margin(Margin::symmetric(12.0, 7.0)).show(ui, |ui| {
-                    ui.set_max_width((ctx.screen_rect().width() - 120.0).clamp(40.0, 720.0));
-                    ui.horizontal(|ui| {
-                        let (r, _) = ui.allocate_exact_size(vec2(17.0, 17.0), Sense::hover());
-                        icons::draw(ui.painter(), r, if bad { Icon::Warn } else { Icon::Info }, if bad { pal.warn } else { pal.accent });
-                        ui.add(egui::Label::new(text.as_str()).wrap());
-                        close =
-                            widgets::tool(ui, Tool { icon: Icon::Close, label: "", tip: "Close the message", enabled: true, on: false })
-                                .clicked();
+            egui::Area::new(Id::unique("toast")).order(egui::Order::Foreground).anchor(Align2::CENTER_BOTTOM, [0.0, -40.0]).show(
+                ctx,
+                |ui| {
+                    let pal = theme::of(ui);
+                    Frame::popup(ui.style()).inner_margin(Margin::symmetric(12, 7)).show(ui, |ui| {
+                        ui.set_max_width((ctx.content_rect().width() - 120.0).clamp(40.0, 720.0));
+                        ui.horizontal(|ui| {
+                            let (r, _) = ui.allocate_exact_size(vec2(17.0, 17.0), Sense::hover());
+                            icons::draw(
+                                ui.painter(),
+                                r,
+                                if bad { Icon::Warn } else { Icon::Info },
+                                if bad { pal.warn } else { pal.accent },
+                            );
+                            ui.add(egui::Label::new(text.as_str()).wrap());
+                            close = widgets::tool(
+                                ui,
+                                Tool { icon: Icon::Close, label: "", tip: "Close the message", enabled: true, on: false },
+                            )
+                            .clicked();
+                        });
                     });
-                });
-            });
+                },
+            );
             ctx.request_repaint_after(Duration::from_secs_f32(left.max(0.05)));
         }
         if close {

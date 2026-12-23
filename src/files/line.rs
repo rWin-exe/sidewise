@@ -2,18 +2,22 @@
 //! laid out, so a line may be megabytes long.
 use crate::text::syntax::{Span, Tok};
 use crate::theme::Palette;
-use eframe::egui::text::{Fonts, LayoutJob, TextFormat};
+use eframe::egui::text::{LayoutJob, TextFormat};
 use eframe::egui::{Color32, FontId, Painter, Rect, Stroke, Ui, pos2, vec2};
 
-/// Sizes of the text font. Every letter of it is one cell wide; only letters
-/// from other fonts and tabs have widths of their own.
+/// Sizes of the text font. Every plain letter of it is one cell wide; only
+/// letters from other fonts and tabs have widths of their own.
 pub struct Metrics {
     pub font: FontId,
     pub cell: f32,
     pub row: f32,
     pub tab: usize,
-    ppp: f32,
 }
+
+/// Up to this many bytes a text is measured exactly as it is drawn, with letters
+/// that are put together from several signs. In longer ones the widths of the
+/// single letters are added up.
+const EXACT: usize = 4000;
 
 fn plain(text: &str) -> bool {
     text.bytes().all(|b| (b' '..=b'~').contains(&b))
@@ -23,21 +27,37 @@ impl Metrics {
     pub fn new(ui: &Ui, size: f32, tab: usize) -> Metrics {
         let font = FontId::monospace(size);
         let ppp = ui.ctx().pixels_per_point();
-        let (cell, row) = ui.fonts(|f| (f.glyph_width(&font, '0'), f.row_height(&font)));
-        let round = |v: f32| (v * ppp).round().max(1.0) / ppp;
-        Metrics { font, cell: round(cell), row: round(row + 3.0), tab: tab.max(1), ppp }
+        let (cell, row) = ui.fonts_mut(|f| (f.glyph_width(&font, '0'), f.row_height(&font)));
+        Metrics { font, cell, row: ((row + 3.0) * ppp).round().max(1.0) / ppp, tab: tab.max(1) }
     }
 
-    /// The width of a letter that starts at `x`, seen from the start of its row.
-    fn advance(&self, f: &Fonts, c: char, x: f32) -> f32 {
-        match c {
-            ' '..='~' => self.cell,
-            '\t' => {
-                let stop = self.cell * self.tab as f32;
-                stop - (x + 0.01) % stop + 0.01
+    /// Where each letter starts, seen from the start of the text, and in the end
+    /// where the last one is over.
+    fn stops(&self, ui: &Ui, text: &str) -> Vec<f32> {
+        let mut out = vec![0.0];
+        let mut x = 0.0;
+        ui.fonts_mut(|f| {
+            for (n, piece) in text.split('\t').enumerate() {
+                if n > 0 {
+                    let stop = self.cell * self.tab as f32;
+                    x = ((x + 0.01) / stop).floor() * stop + stop;
+                    out.push(x);
+                }
+                let mut step = |wide: f32| {
+                    x += wide;
+                    out.push(x);
+                };
+                if plain(piece) {
+                    piece.bytes().for_each(|_| step(self.cell));
+                } else if piece.len() <= EXACT {
+                    let drawn = f.layout_no_wrap(piece.into(), self.font.clone(), Color32::WHITE);
+                    drawn.rows.iter().flat_map(|r| &r.glyphs).for_each(|g| step(g.advance_width));
+                } else {
+                    piece.chars().for_each(|c| step(f.glyph_width(&self.font, c)));
+                }
             }
-            _ => (f.glyph_width(&self.font, c) * self.ppp).round() / self.ppp,
-        }
+        });
+        out
     }
 
     /// Where the letter with this number starts.
@@ -45,7 +65,8 @@ impl Metrics {
         if plain(text) {
             return col.min(text.len()) as f32 * self.cell;
         }
-        ui.fonts(|f| text.chars().take(col).fold(0.0, |x, c| x + self.advance(f, c, x)))
+        let stops = self.stops(ui, text);
+        stops[col.min(stops.len() - 1)]
     }
 
     /// The gap between two letters that is closest to `x`.
@@ -53,17 +74,7 @@ impl Metrics {
         if plain(text) {
             return ((want / self.cell).round().max(0.0) as usize).min(text.len());
         }
-        ui.fonts(|f| {
-            let mut x = 0.0;
-            for (n, c) in text.chars().enumerate() {
-                let w = self.advance(f, c, x);
-                if want < x + w / 2.0 {
-                    return n;
-                }
-                x += w;
-            }
-            text.chars().count()
-        })
+        self.stops(ui, text).windows(2).take_while(|w| want >= (w[0] + w[1]) / 2.0).count()
     }
 
     /// Paints `line[from..to]` with its left end at `x0`. Only what lies inside
@@ -82,11 +93,19 @@ impl Metrics {
         spaces: bool,
     ) {
         let text = &line[part.clone()];
-        let (mut x, mut at) = (0.0, 0);
-        if plain(text) {
-            at = (((clip.left() - x0) / self.cell).floor().max(0.0) as usize).min(text.len());
-            x = at as f32 * self.cell;
-        }
+        // The letters that can be seen: number, byte, start and end of each.
+        let (left, right) = (clip.left() - x0, clip.right() - x0);
+        let all: Vec<(usize, char, f32, f32)> = if plain(text) {
+            let from = ((left / self.cell).floor().max(0.0) as usize).min(text.len());
+            let to = ((right / self.cell).ceil().max(0.0) as usize).clamp(from, text.len());
+            let x = |n: usize| n as f32 * self.cell;
+            text[from..to].bytes().enumerate().map(|(n, b)| (from + n, b as char, x(from + n), x(from + n + 1))).collect()
+        } else {
+            let stops = self.stops(ui, text);
+            let ends = stops.windows(2).zip(text.char_indices()).map(|(w, (byte, c))| (byte, c, w[0], w[1]));
+            ends.skip_while(|l| l.3 < left).take_while(|l| l.2 <= right).collect()
+        };
+        let Some(start) = all.first().map(|l| l.2) else { return };
         let ink = |t: Tok| match t {
             Tok::Comment => p.comment,
             Tok::Text => p.text,
@@ -97,63 +116,47 @@ impl Metrics {
         let faint = p.soft.gamma_multiply(0.7);
         let mut job = LayoutJob { break_on_newline: false, ..Default::default() };
         job.wrap.max_width = f32::INFINITY;
-        let mut start = None;
         let mut arrows = Vec::new();
-        ui.fonts(|f| {
-            let mut next = spans.partition_point(|s| s.range.end <= part.start + at);
-            // A run of letters in one color, and the empty space before it.
-            let (mut run, mut run_ink, mut gap) = (String::new(), p.ink, 0.0);
-            let flush = |run: &mut String, ink: Color32, gap: &mut f32, job: &mut LayoutJob| {
-                if !run.is_empty() {
-                    job.append(run, *gap, TextFormat { font_id: self.font.clone(), color: ink, ..Default::default() });
-                    run.clear();
-                    *gap = 0.0;
-                }
-            };
-            for (i, c) in text[at..].char_indices() {
-                let byte = part.start + at + i;
-                let w = self.advance(f, c, x);
-                if x0 + x > clip.right() {
-                    break;
-                }
-                if x0 + x + w >= clip.left() {
-                    start.get_or_insert(x);
-                    if c == '\t' {
-                        flush(&mut run, run_ink, &mut gap, &mut job);
-                        gap += w;
-                        arrows.push((x, w));
-                        x += w;
-                        continue;
-                    }
-                    while spans.get(next).is_some_and(|s| s.range.end <= byte) {
-                        next += 1;
-                    }
-                    let mut color = spans.get(next).filter(|s| s.range.start <= byte).map_or(p.ink, |s| ink(s.tok));
-                    let mut show = c;
-                    if spaces && c == ' ' {
-                        (show, color) = ('·', faint);
-                    }
-                    if color != run_ink {
-                        flush(&mut run, run_ink, &mut gap, &mut job);
-                        run_ink = color;
-                    }
-                    run.push(show);
-                }
-                x += w;
+        let mut next = spans.partition_point(|s| s.range.end <= part.start + all[0].0);
+        // A run of letters in one color, and the empty space before it.
+        let (mut run, mut run_ink, mut gap) = (String::new(), p.ink, 0.0);
+        let mut flush = |run: &mut String, ink: Color32, gap: &mut f32| {
+            if !run.is_empty() {
+                job.append(run, *gap, TextFormat { font_id: self.font.clone(), color: ink, ..Default::default() });
+                run.clear();
+                *gap = 0.0;
             }
-            flush(&mut run, run_ink, &mut gap, &mut job);
-        });
-        let Some(start) = start else { return };
+        };
+        for (at, c, from, to) in all {
+            if c == '\t' {
+                flush(&mut run, run_ink, &mut gap);
+                gap += to - from;
+                arrows.push((from, to));
+                continue;
+            }
+            let byte = part.start + at;
+            while spans.get(next).is_some_and(|s| s.range.end <= byte) {
+                next += 1;
+            }
+            let color = spans.get(next).filter(|s| s.range.start <= byte).map_or(p.ink, |s| ink(s.tok));
+            let (show, color) = if spaces && c == ' ' { ('·', faint) } else { (c, color) };
+            if color != run_ink {
+                flush(&mut run, run_ink, &mut gap);
+                run_ink = color;
+            }
+            run.push(show);
+        }
+        flush(&mut run, run_ink, &mut gap);
         if !job.text.is_empty() {
-            let g = ui.fonts(|f| f.layout_job(job));
+            let g = ui.fonts_mut(|f| f.layout_job(job));
             let top = y + (self.row - g.size().y) / 2.0;
             painter.galley(pos2(x0 + start, top), g, p.ink);
         }
         if spaces {
             let (m, pen) = (y + self.row / 2.0, Stroke::new(1.0_f32, faint));
-            for (x, w) in arrows {
-                let tip = pos2(x0 + x + w - 2.0, m);
-                painter.line_segment([pos2(x0 + x + 2.0, m), tip], pen);
+            for (from, to) in arrows {
+                let tip = pos2(x0 + to - 2.0, m);
+                painter.line_segment([pos2(x0 + from + 2.0, m), tip], pen);
                 painter.line_segment([tip - vec2(3.0, 3.0), tip], pen);
                 painter.line_segment([tip - vec2(3.0, -3.0), tip], pen);
             }
@@ -244,21 +247,33 @@ mod tests {
         assert!(breaks(&long, 23, 4).iter().all(|(c, b)| long[..*b].chars().count() == *c));
     }
 
+    /// What is marked, selected or clicked has to be where the letters are drawn.
     #[test]
     fn places_and_letters_agree() {
         let ctx = egui::Context::default();
         crate::theme::begin(&ctx);
-        let _ = ctx.run(egui::RawInput::default(), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
-                let m = Metrics::new(ui, 13.0, 4);
-                for s in ["plain text", "a\tb\t\tc", "äöü → ß", ""] {
-                    for col in 0..=s.chars().count() {
-                        assert_eq!(m.col_at(ui, s, m.x_of(ui, s, col)), col, "{s:?}");
+        crate::testing::draw(&ctx, egui::RawInput::default(), |ui| {
+            for size in [8.0, 12.0, 13.0, 17.0] {
+                let m = Metrics::new(ui, size, 4);
+                for s in ["plain text, many letters long", "äöü → ß", "e\u{301}te\u{301}", "漢字 x", "a\tb\t\tc", ""] {
+                    let n = s.chars().count();
+                    let places: Vec<f32> = (0..=n).map(|col| m.x_of(ui, s, col)).collect();
+                    assert!(places.is_sorted(), "{s:?} {places:?}");
+                    for (col, x) in places.iter().enumerate() {
+                        // Several letters may stand at the same place.
+                        assert_eq!(places[m.col_at(ui, s, *x)], *x, "{s:?} {col}");
+                    }
+                    if s.contains('\t') {
+                        continue;
+                    }
+                    let drawn = ui.fonts_mut(|f| f.layout_no_wrap(s.into(), m.font.clone(), Color32::WHITE));
+                    for (g, x) in drawn.rows[0].glyphs.iter().zip(&places) {
+                        assert!((g.pos.x - x).abs() <= 1.0, "size {size}, {s:?}: “{}” is at {} and not at {x}", g.chr, g.pos.x);
                     }
                 }
                 assert_eq!(m.x_of(ui, "a\tb", 2), m.cell * 4.0);
                 assert_eq!(m.x_of(ui, "abcd\tb", 5), m.cell * 8.0);
-            });
+            }
         });
     }
 }
