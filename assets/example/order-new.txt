@@ -1,0 +1,20 @@
+using System;
+using System.Linq;
+
+class Order
+{
+    // Adds one product to the order.
+    public void Add(string name, int amount)
+    {
+        if (amount <= 0) return;
+        items.Add(new Item(name, amount));
+    }
+
+    public decimal Total()
+    {
+        decimal sum = 0;
+        foreach (var item in items)
+            sum += item.Price * item.Count;
+        return sum;
+    }
+}

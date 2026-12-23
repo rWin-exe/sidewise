@@ -1,0 +1,23 @@
+using System;
+
+class Order
+{
+    // Adds one product to this order.
+    public void Add(string name, int count)
+    {
+        items.Add(new Item(name, count));
+    }
+
+    public decimal Total()
+    {
+        decimal sum = Shipping;
+        foreach (var item in items)
+            sum += item.Price - item.Discount;
+        return sum;
+    }
+
+    void Log(string text)
+    {
+        Console.WriteLine(text);
+    }
+}
