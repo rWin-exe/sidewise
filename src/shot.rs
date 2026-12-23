@@ -16,6 +16,7 @@ const FRAMES: u32 = 120;
 /// Fewer are enough after this time: a window that nobody can see is only drawn
 /// now and then by some systems.
 const SLOW: Duration = Duration::from_secs(8);
+const FEW: u32 = 20;
 /// After this time a request must have got lost.
 const AGAIN: Duration = Duration::from_secs(4);
 /// When to give up.
@@ -29,14 +30,19 @@ impl Shot {
     /// Whether the first frames are over.
     #[cfg(debug_assertions)]
     pub fn settled(&self) -> bool {
-        self.frames > 20
+        self.frames > FEW
+    }
+
+    /// Another window has to settle first.
+    pub fn begin_again(&mut self) {
+        (self.frames, self.begun, self.asked) = (0, Instant::now(), None);
     }
 
     /// Called after each frame; ends the program once the picture is there.
     pub fn frame(&mut self, ctx: &Context) {
         self.frames += 1;
         ctx.request_repaint();
-        let settled = self.frames >= FRAMES || (self.frames > 2 && self.begun.elapsed() > SLOW);
+        let settled = self.frames >= FRAMES || (self.frames > FEW && self.begun.elapsed() > SLOW);
         if settled && self.asked.is_none_or(|t| t.elapsed() > AGAIN) {
             self.asked = Some(Instant::now());
             let file = self.file.clone();

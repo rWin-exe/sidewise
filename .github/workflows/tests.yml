@@ -57,3 +57,17 @@ jobs:
         run: cargo clippy --locked --all-targets -- -D warnings
       - name: Run the tests
         run: cargo test --locked
+      # DirectX takes the graphics card away when its driver is updated or hangs.
+      - name: Go on without the graphics card
+        if: runner.os == 'Windows'
+        env:
+          SIDEWISE_ROBOT: type // typed before; lose; type  and after
+        run: |
+          cargo run --locked -- --screenshot lost.png --example 2>&1 | tee said.txt
+          grep "opened again" said.txt
+      - uses: actions/upload-artifact@v6
+        if: runner.os == 'Windows'
+        with:
+          name: lost-graphics-card
+          path: lost.png
+          if-no-files-found: error

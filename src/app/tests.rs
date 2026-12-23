@@ -211,6 +211,23 @@ fn the_start_page_leads_everywhere() {
     assert!(!d.app.home && d.tabs().len() == 1);
 }
 
+/// As it happens when the graphics card stops.
+#[test]
+fn another_window_goes_on_with_the_same() {
+    let (mut d, _) = Desk::files(&["one\ntwo", "one\n2"]);
+    d.go("type new");
+    let title = std::mem::take(&mut d.title);
+    d.ctx = Context::default();
+    theme::begin(&d.ctx);
+    d.app.move_over();
+    d.go("type er ");
+    // The cursor is where it was: at the first difference.
+    assert_eq!((d.text(0).as_str(), d.title == title), ("one\nnewer two", true));
+    assert!(d.message().contains("opened again"));
+    d.go("key Ctrl+Z; key Ctrl+Z");
+    assert_eq!(d.text(0), "one\ntwo");
+}
+
 #[test]
 fn typing_and_saving() {
     let (mut d, f) = Desk::files(&["one\ntwo\n", "one\ntwo\n"]);

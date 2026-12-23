@@ -14,6 +14,8 @@ pub struct Robot {
     ahead: f64,
     /// What Ctrl+V pastes.
     pub clipboard: String,
+    /// Takes the graphics card away from the window.
+    pub lose: bool,
 }
 
 impl Robot {
@@ -80,6 +82,11 @@ impl Robot {
                     frame(m, vec![press(false)]);
                 }
                 frame(none, vec![]);
+            }
+            "lose" => {
+                self.lose = true;
+                // The window needs some frames to close.
+                (0..4).for_each(|_| self.frames.push_back((none, vec![])));
             }
             "move" => {
                 let at = Self::place(rest);

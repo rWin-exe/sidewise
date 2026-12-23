@@ -549,6 +549,20 @@ impl App {
     }
 
     /// The window is gone, and with it the program.
+    /// How large the window is, or was the last time.
+    pub fn place(&self) -> Option<Place> {
+        self.place.or(self.st.place)
+    }
+
+    /// Goes on in a new window, which knows nothing about the one before.
+    pub fn move_over(&mut self) {
+        self.title.clear();
+        if let Some(v) = self.front_mut() {
+            v.take_keys();
+        }
+        self.say("The graphics card stopped, so the window was opened again. Your changes are still here.");
+    }
+
     pub fn end(&mut self) {
         self.kept.save(&self.st);
         if let Some(p) = self.place {
