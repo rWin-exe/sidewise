@@ -1341,16 +1341,18 @@ impl<'a> Reader<'a> {
         {
             return Vec::new();
         }
-        if place != Place::Code || self.family != Java {
-            if let Some((found, _)) = self.a_type(h, false, lead) {
-                return vec![found];
-            }
+        if (place != Place::Code || self.family != Java)
+            && let Some((found, _)) = self.a_type(h, false, lead)
+        {
+            return vec![found];
         }
         if self.family == C && key == "typedef" {
-            if let Some((name, _)) = self.call(rest) {
-                if name.start > 0 && value.is_none() && !rest[name.end..].iter().any(|w| w.s == "*") {
-                    return one("typedef", text(&rest[name]));
-                }
+            if let Some((name, _)) = self.call(rest)
+                && name.start > 0
+                && value.is_none()
+                && !rest[name.end..].iter().any(|w| w.s == "*")
+            {
+                return one("typedef", text(&rest[name]));
             }
             return self.variables(rest, "typedef");
         }

@@ -203,10 +203,8 @@ impl App {
                 });
             });
         });
-        if stop {
-            if let Some((_, who, _)) = self.asked.take() {
-                self.answer(who, None);
-            }
+        if stop && let Some((_, who, _)) = self.asked.take() {
+            self.answer(who, None);
         }
     }
 

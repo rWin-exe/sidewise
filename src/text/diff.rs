@@ -517,11 +517,12 @@ fn find_moved(blocks: &mut [Block], a: &Side, b: &Side, rules: &Rules) {
         return;
     }
     for j in 0..blocks.len() {
-        if blocks[j].kind == Kind::New && !blocks[j].ignored {
-            if let Some(i) = key(b, &blocks[j].b).and_then(|k| left.remove(&k)) {
-                blocks[i].moved = true;
-                blocks[j].moved = true;
-            }
+        if blocks[j].kind == Kind::New
+            && !blocks[j].ignored
+            && let Some(i) = key(b, &blocks[j].b).and_then(|k| left.remove(&k))
+        {
+            blocks[i].moved = true;
+            blocks[j].moved = true;
         }
     }
 }

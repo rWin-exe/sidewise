@@ -556,17 +556,17 @@ impl FolderView {
     /// each item with its counterpart.
     fn compare_selected(&mut self) {
         let [l, r] = [self.chosen(0), self.chosen(1)];
-        if let ([a], [b]) = (&l[..], &r[..]) {
-            if a != b {
-                let (x, y) = (&self.tree.items[*a], &self.tree.items[*b]);
-                let paths = (self.tree.path(&self.roots, 0, *a), self.tree.path(&self.roots, 1, *b));
-                match (x.dir, y.dir, paths) {
-                    (false, false, (a, b)) => self.events.push(Event::Compare(What::Files(vec![a, b]))),
-                    (true, true, (a, b)) => self.events.push(Event::Compare(What::Folders(vec![a, b]))),
-                    _ => self.message = Some("A file and a folder can't be compared.".into()),
-                }
-                return;
+        if let ([a], [b]) = (&l[..], &r[..])
+            && a != b
+        {
+            let (x, y) = (&self.tree.items[*a], &self.tree.items[*b]);
+            let paths = (self.tree.path(&self.roots, 0, *a), self.tree.path(&self.roots, 1, *b));
+            match (x.dir, y.dir, paths) {
+                (false, false, (a, b)) => self.events.push(Event::Compare(What::Files(vec![a, b]))),
+                (true, true, (a, b)) => self.events.push(Event::Compare(What::Folders(vec![a, b]))),
+                _ => self.message = Some("A file and a folder can't be compared.".into()),
             }
+            return;
         }
         let all: BTreeSet<usize> = l.into_iter().chain(r).collect();
         let files: Vec<usize> = all.iter().copied().filter(|i| !self.tree.items[*i].dir).collect();

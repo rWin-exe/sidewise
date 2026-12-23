@@ -64,11 +64,11 @@ impl FileView {
     /// Notes which lines are at the top, to find them again later.
     pub(super) fn note_top(&mut self, sync: bool) {
         let tops = self.tops(sync);
-        for p in 0..self.panes.len() {
-            let row = tops[p].max(0.0) as usize;
+        for (p, top) in tops.iter().enumerate().take(self.panes.len()) {
+            let row = top.max(0.0) as usize;
             self.top[p] = match self.rows.rows[p].get(row) {
-                Some(Row::Line { line, part }) => (*line as usize, tops[p].fract() + *part as f32),
-                Some(Row::Fold { from, .. }) => (*from as usize, tops[p].fract()),
+                Some(Row::Line { line, part }) => (*line as usize, top.fract() + *part as f32),
+                Some(Row::Fold { from, .. }) => (*from as usize, top.fract()),
                 None => (0, 0.0),
             };
         }

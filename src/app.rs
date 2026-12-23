@@ -155,11 +155,11 @@ impl App {
 
     /// Opens a comparison, or shows it if it is open already.
     fn compare(&mut self, what: What) -> bool {
-        if what.paths().iter().any(Option::is_some) {
-            if let Some(i) = self.tabs.iter().position(|t| t.what() == what) {
-                self.show(i);
-                return true;
-            }
+        if what.paths().iter().any(Option::is_some)
+            && let Some(i) = self.tabs.iter().position(|t| t.what() == what)
+        {
+            self.show(i);
+            return true;
         }
         match &what {
             What::Files(paths) => {

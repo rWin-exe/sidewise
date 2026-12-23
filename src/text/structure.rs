@@ -117,13 +117,13 @@ fn pair_between<K: std::hash::Hash + Eq>(a: &mut Tree, b: &mut Tree, (ia, ib): (
         let end = ends.pop().unwrap_or(usize::MAX);
         if let Some(j) = a.partner[*i] {
             below = j + 1;
-        } else if let Some(set) = free.get_mut(&key(a, *i)).filter(|_| below < end) {
-            if let Some(j) = set.range(below..end).next().copied() {
-                set.remove(&j);
-                a.partner[*i] = Some(j);
-                b.partner[j] = Some(*i);
-                below = j + 1;
-            }
+        } else if let Some(set) = free.get_mut(&key(a, *i)).filter(|_| below < end)
+            && let Some(j) = set.range(below..end).next().copied()
+        {
+            set.remove(&j);
+            a.partner[*i] = Some(j);
+            b.partner[j] = Some(*i);
+            below = j + 1;
         }
     }
 }
@@ -174,11 +174,12 @@ fn match_parts(a: &mut Tree, b: &mut Tree) {
         let free = |t: &Tree, l: &[usize]| -> Vec<usize> {
             l.iter().copied().filter(|i| t.partner[*i].is_none() && !t.inside[*i].is_empty()).collect()
         };
-        if let ([i], [j]) = (&free(a, &ia)[..], &free(b, &ib)[..]) {
-            if a.parts[*i].what == b.parts[*j].what && alike(a, b, *i, *j) {
-                a.partner[*i] = Some(*j);
-                b.partner[*j] = Some(*i);
-            }
+        if let ([i], [j]) = (&free(a, &ia)[..], &free(b, &ib)[..])
+            && a.parts[*i].what == b.parts[*j].what
+            && alike(a, b, *i, *j)
+        {
+            a.partner[*i] = Some(*j);
+            b.partner[*j] = Some(*i);
         }
         work.extend(ia.iter().filter_map(|i| Some((*i, a.partner[*i]?))));
     }

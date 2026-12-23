@@ -67,10 +67,11 @@ fn title(tag: &str) -> Option<&str> {
             _ => value.split_at(value.find(|c: char| c.is_whitespace()).unwrap_or(value.len())),
         };
         rest = after;
-        if let Some(rank) = NAMES.iter().position(|n| *n == key) {
-            if best.is_none_or(|b| rank < b.0) && !value.trim().is_empty() {
-                best = Some((rank, value.trim()));
-            }
+        if let Some(rank) = NAMES.iter().position(|n| *n == key)
+            && best.is_none_or(|b| rank < b.0)
+            && !value.trim().is_empty()
+        {
+            best = Some((rank, value.trim()));
         }
     }
     best.map(|b| b.1)

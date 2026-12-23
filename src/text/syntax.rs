@@ -527,12 +527,13 @@ fn one_line(lang: Lang, s: &str, open: &mut Open) -> Vec<Span> {
             out.push(Span { range: i..s.len(), tok: Tok::Comment });
             break;
         }
-        if c == '/' && g.name == "JavaScript" {
-            if let Some(n) = pattern(rest, &s[..i]) {
-                out.push(Span { range: i..i + n, tok: Tok::Text });
-                i += n;
-                continue;
-            }
+        if c == '/'
+            && g.name == "JavaScript"
+            && let Some(n) = pattern(rest, &s[..i])
+        {
+            out.push(Span { range: i..i + n, tok: Tok::Text });
+            i += n;
+            continue;
         }
         let quote = g.quotes.contains(c)
             && match g.name {

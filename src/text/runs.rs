@@ -65,8 +65,8 @@ pub fn match_runs(a: &[u64], b: &[u64], strong: &[bool], effort: &mut Effort) ->
         .collect();
     let ida: Vec<u32> = a.iter().map(|h| names.get(h).copied().unwrap_or(u32::MAX)).collect();
     let mut s = Search { a: &ida, b: &idb, strong, at, weight: vec![0; a.len() + 1], out: Vec::new() };
-    for i in 0..a.len() {
-        s.weight[i + 1] = s.weight[i] + strong[i] as u32;
+    for (i, strong) in strong.iter().enumerate() {
+        s.weight[i + 1] = s.weight[i] + *strong as u32;
     }
     s.go(effort);
     let mut out = s.out;

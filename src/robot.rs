@@ -32,11 +32,11 @@ impl Robot {
         spots::tick();
         // A window for pictures never gets the keyboard, which only counts here.
         input.focused = true;
-        if self.frames.is_empty() {
-            if let Some(s) = self.steps.pop_front() {
-                self.ahead += 0.5;
-                self.expand(&s);
-            }
+        if self.frames.is_empty()
+            && let Some(s) = self.steps.pop_front()
+        {
+            self.ahead += 0.5;
+            self.expand(&s);
         }
         input.time = input.time.map(|t| t + self.ahead);
         if let Some((m, events)) = self.frames.pop_front() {
