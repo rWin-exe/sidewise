@@ -17,6 +17,8 @@ mod robot;
 mod session;
 mod settings;
 mod shot;
+#[cfg(test)]
+mod testing;
 mod text;
 mod theme;
 mod view;

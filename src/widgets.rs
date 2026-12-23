@@ -1,7 +1,6 @@
 //! Buttons, dialogs and notices shared by the whole program.
 use crate::command::{keys_of, Cmd};
 use crate::icons::{self, Icon};
-#[cfg(not(any(windows, target_os = "macos")))]
 use crate::note::{self, Note};
 use crate::paths;
 use crate::theme;
@@ -347,43 +346,40 @@ pub fn open_outside(p: &Path) -> Result<(), String> {
     launch(&mut c)
 }
 
-/// Shows a file in the desktop's file manager.
+/// Shows a file in the desktop's file manager. Its answer may take a few seconds,
+/// and the window must not wait for that.
 pub fn reveal(ctx: &Context, p: &Path) -> Result<(), String> {
     if cfg!(test) || p.is_dir() {
         return open_outside(p);
     }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        // Explorer reads this by itself and wants quotes around the path alone.
-        let mut arg = std::ffi::OsString::from("/select,\"");
-        arg.push(p);
-        arg.push("\"");
-        launch(std::process::Command::new("explorer").raw_arg(arg))
-    }
-    #[cfg(target_os = "macos")]
-    {
-        launch(std::process::Command::new("open").arg("-R").arg(p))
-    }
-    #[cfg(not(any(windows, target_os = "macos")))]
-    {
-        // The answer may take a few seconds, and the window must not wait for it.
-        let (ctx, p) = (ctx.clone(), p.to_path_buf());
-        std::thread::spawn(move || {
-            if !select_in_file_manager(&p) {
-                if let Err(e) = open_outside(p.parent().unwrap_or(&p)) {
-                    note::post(Note::warn(e));
-                    ctx.request_repaint();
-                }
-            }
-        });
-        Ok(())
-    }
+    let (ctx, p) = (ctx.clone(), p.to_path_buf());
+    std::thread::spawn(move || {
+        if let Err(e) = select_in_file_manager(&p) {
+            note::post(Note::warn(e));
+            ctx.request_repaint();
+        }
+    });
+    Ok(())
 }
 
-/// Most Linux file managers can select a file. Tells whether that worked.
+#[cfg(windows)]
+fn select_in_file_manager(p: &Path) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    // Explorer reads this by itself and wants quotes around the path alone.
+    let mut arg = std::ffi::OsString::from("/select,\"");
+    arg.push(p);
+    arg.push("\"");
+    launch(std::process::Command::new("explorer").raw_arg(arg))
+}
+
+#[cfg(target_os = "macos")]
+fn select_in_file_manager(p: &Path) -> Result<(), String> {
+    launch(std::process::Command::new("open").arg("-R").arg(p))
+}
+
+/// Most Linux file managers can select a file; if not, its folder is opened.
 #[cfg(not(any(windows, target_os = "macos")))]
-fn select_in_file_manager(p: &Path) -> bool {
+fn select_in_file_manager(p: &Path) -> Result<(), String> {
     let letter = |b: &u8| if b.is_ascii_alphanumeric() || b"/._-~".contains(b) { (*b as char).to_string() } else { format!("%{b:02X}") };
     let uri: String = p.as_os_str().as_encoded_bytes().iter().map(letter).collect();
     let asked = std::process::Command::new("gdbus")
@@ -394,7 +390,7 @@ fn select_in_file_manager(p: &Path) -> bool {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .status();
-    asked.is_ok_and(|s| s.success())
+    if asked.is_ok_and(|s| s.success()) { Ok(()) } else { open_outside(p.parent().unwrap_or(p)) }
 }
 
 fn launch(c: &mut std::process::Command) -> Result<(), String> {

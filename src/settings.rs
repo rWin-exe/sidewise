@@ -346,7 +346,7 @@ mod tests {
 
     #[test]
     fn windows_leave_each_others_settings_alone() {
-        let file = crate::disk::tests::folder("settings").join("deeper/settings.json");
+        let file = crate::testing::folder("settings").join("deeper/settings.json");
         let open = || {
             let kept = Kept::at(Some(file.clone()));
             let st = kept.settings();

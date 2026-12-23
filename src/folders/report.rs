@@ -55,7 +55,8 @@ mod tests {
     fn differences_are_listed() {
         let roots = both();
         let page = super::html(&scan(&roots, &Default::default()), &roots);
-        for part in ["sub/edit.txt</td><td>changed", "new/</td><td>only on the left", "gone.txt</td><td>only on the right", "1 equal files"] {
+        let changed = format!("{}</td><td>changed", crate::testing::native("sub/edit.txt"));
+        for part in [changed.as_str(), "new/</td><td>only on the left", "gone.txt</td><td>only on the right", "1 equal files"] {
             assert!(page.contains(part), "{part}");
         }
         assert!(!page.contains("same.txt"));

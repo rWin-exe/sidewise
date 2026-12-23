@@ -1,7 +1,7 @@
 //! Uses the whole program the way a person does: with a mouse and a keyboard
 //! that exist only inside the test, and in files of the test's own.
 use super::*;
-use crate::disk::tests::{folder, put, read};
+use crate::testing::{folder, native, put, random, read};
 use crate::picker::{ANSWERS, ASKED};
 use crate::robot::Robot;
 use eframe::egui::{DroppedFile, RawInput, ViewportEvent, ViewportId};
@@ -567,7 +567,7 @@ fn comparisons_can_be_saved_and_opened() {
     let report = l.with_file_name("report.html");
     d.next_answer(Some(&report));
     d.go("click menu File; click Save a report…");
-    assert!(read(report).contains("sub/edit.txt"));
+    assert!(read(report).contains(&native("sub/edit.txt")));
 }
 
 #[test]
@@ -714,11 +714,7 @@ fn moving_through_a_long_text() {
 /// Presses keys and buttons at random; nothing may ever break.
 fn play_wildly(d: &mut Desk, seed: u64, steps: usize) {
     println!("--- seed {seed}");
-    let mut s = seed;
-    let mut rnd = move |n: usize| {
-        s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-        (s >> 33) as usize % n
-    };
+    let mut rnd = random(seed);
     let keys = "ArrowUp ArrowDown ArrowLeft ArrowRight Home End PageUp PageDown Enter Tab Backspace Delete A B C D E F G H L M N P R S T V X Y Z 1 2 3 F1 F2 F3 F5 F6 Escape Equals Minus 0 Comma Slash";
     let keys: Vec<&str> = keys.split(' ').collect();
     for n in 0..steps {

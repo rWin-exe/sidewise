@@ -801,13 +801,7 @@ mod tests {
     /// Random files: everything outside the blocks must be equal, in order.
     #[test]
     fn random_files_line_up() {
-        let mut s = 12345u64;
-        let mut rnd = move |n: u64| {
-            s ^= s << 13;
-            s ^= s >> 7;
-            s ^= s << 17;
-            s % n
-        };
+        let mut rnd = crate::testing::random(12345);
         let check = |a: &[String], b: &[String]| {
             let d = plain(a, b);
             let (mut i, mut j) = (0, 0);
@@ -819,7 +813,7 @@ mod tests {
             d
         };
         for _ in 0..400 {
-            let mut make = || -> Vec<String> { (0..rnd(40)).map(|_| ["", "a b", "c", "d e f", "x"][rnd(5) as usize].to_string()).collect() };
+            let mut make = || -> Vec<String> { (0..rnd(40)).map(|_| ["", "a b", "c", "d e f", "x"][rnd(5)].to_string()).collect() };
             let (a, b, c) = (make(), make(), make());
             let (d1, d2) = (check(&a, &b), check(&b, &c));
             let (mut i, mut j, mut k) = (0, 0, 0);

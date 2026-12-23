@@ -68,7 +68,7 @@ mod tests {
 
     #[test]
     fn comparisons_can_be_kept() {
-        let dir = crate::disk::tests::folder("session");
+        let dir = crate::testing::folder("session");
         let file = dir.join("mine.sidewise");
         let mut st = Settings::default();
         st.folders.exclude = "*.tmp".into();

@@ -534,6 +534,7 @@ fn one_line(lang: Lang, s: &str, open: &mut Open) -> Vec<Span> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::random;
 
     fn lines(s: &str) -> Vec<String> {
         s.split('\n').map(String::from).collect()
@@ -590,11 +591,7 @@ mod tests {
 
     fn follows(lang: &str, some: [&str; 8]) {
         let lang = Lang::named(lang).unwrap();
-        let mut rnd = 77u64;
-        let mut next = |n: usize| {
-            rnd = rnd.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-            (rnd >> 33) as usize % n
-        };
+        let mut next = random(77);
         let mut text: Vec<String> = (0..12).map(|i| some[i % some.len()].to_string()).collect();
         let mut h = Highlight::new(lang, &text);
         for _ in 0..3000 {

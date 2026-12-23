@@ -242,7 +242,7 @@ pub fn rename(paths: &[PathBuf], name: &str) -> Result<(), String> {
 mod tests {
     use super::super::scan::tests::{both, scan, state};
     use super::*;
-    use crate::disk::tests::{folder, put};
+    use crate::testing::{folder, native, put};
     use crate::settings::FolderRules;
 
     fn at(t: &Tree, n: &str) -> usize {
@@ -361,9 +361,9 @@ mod tests {
         };
         let chosen = [at(&t, "new"), at(&t, "sub")];
         assert_eq!(names(&chosen, Keep::Flat), ["a.txt", "a (2).txt", "edit.txt"]);
-        assert_eq!(names(&chosen, Keep::Relative), ["new/deep/a.txt", "sub/x/a.txt", "sub/edit.txt"]);
+        assert_eq!(names(&chosen, Keep::Relative), ["new/deep/a.txt", "sub/x/a.txt", "sub/edit.txt"].map(native));
         let one = [at(&t, "sub/x")];
-        assert_eq!((names(&one, Keep::Relative), names(&one, Keep::Full)), (vec!["x/a.txt".to_string()], vec!["sub/x/a.txt".to_string()]));
+        assert_eq!((names(&one, Keep::Relative), names(&one, Keep::Full)), (vec![native("x/a.txt")], vec![native("sub/x/a.txt")]));
         assert!(Plan::into(&t, &roots, &one, 0, &target, Keep::Relative).carry_out(true, &Progress::default()).failed.is_empty());
         assert_eq!(std::fs::read_to_string(target.join("x/a.txt")).unwrap(), "other a");
     }

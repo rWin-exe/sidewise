@@ -336,16 +336,7 @@ fn middle(a: &[u32], b: &[u32], down: &mut [isize], up: &mut [isize]) -> (usize,
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    pub fn random(seed: u64) -> impl FnMut(u64) -> u64 {
-        let mut s = seed;
-        move |n| {
-            s ^= s << 13;
-            s ^= s >> 7;
-            s ^= s << 17;
-            s % n
-        }
-    }
+    use crate::testing::random;
 
     fn check(a: &[u64], b: &[u64], runs: &[Run]) {
         let (mut i, mut j) = (0, 0);
@@ -361,7 +352,7 @@ mod tests {
     fn both_searches_give_valid_runs() {
         let mut rnd = random(99);
         for round in 0..600 {
-            let mut make = |n: u64| -> Vec<u64> { (0..rnd(n)).map(|_| rnd(6)).collect() };
+            let mut make = |n: usize| -> Vec<u64> { (0..rnd(n)).map(|_| rnd(6) as u64).collect() };
             let (a, b) = (make(60), make(60));
             let strong = vec![true; a.len()];
             check(&a, &b, &match_runs(&a, &b, &strong, &mut Effort::default()));
@@ -384,11 +375,11 @@ mod tests {
         let mut rnd = random(7);
         let begun = std::time::Instant::now();
         // The same few lines over and over, and two unrelated files.
-        let a: Vec<u64> = (0..60_000).map(|_| rnd(4)).collect();
-        let b: Vec<u64> = (0..60_000).map(|_| rnd(4)).collect();
+        let a: Vec<u64> = (0..60_000).map(|_| rnd(4) as u64).collect();
+        let b: Vec<u64> = (0..60_000).map(|_| rnd(4) as u64).collect();
         check(&a, &b, &match_runs(&a, &b, &vec![true; a.len()], &mut Effort::default()));
-        let c: Vec<u64> = (0..60_000).map(|_| 10 + rnd(300)).collect();
-        let d: Vec<u64> = (0..60_000).map(|_| 10 + rnd(300)).collect();
+        let c: Vec<u64> = (0..60_000).map(|_| 10 + rnd(300) as u64).collect();
+        let d: Vec<u64> = (0..60_000).map(|_| 10 + rnd(300) as u64).collect();
         check(&c, &d, &match_runs(&c, &d, &vec![true; c.len()], &mut Effort::default()));
         assert!(match_runs(&a, &c, &vec![true; a.len()], &mut Effort::default()).is_empty());
         assert!(begun.elapsed().as_secs() < 20, "{:?}", begun.elapsed());

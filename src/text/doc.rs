@@ -620,7 +620,7 @@ impl Doc {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::disk::tests::folder;
+    use crate::testing::{folder, random};
 
     fn at(line: usize, col: usize) -> Pos {
         Pos { line, col }
@@ -656,11 +656,7 @@ mod tests {
 
     #[test]
     fn several_changes_become_one() {
-        let mut s = 7u64;
-        let mut rnd = move |n: usize| {
-            s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-            (s >> 33) as usize % n
-        };
+        let mut rnd = random(7);
         for _ in 0..500 {
             let mut d = Doc::from_text(&(0..12).map(|i| format!("{i}\n")).collect::<String>(), Enc::Utf8, None);
             let before = d.lines.clone();

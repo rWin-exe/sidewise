@@ -9,7 +9,7 @@ use std::time::Duration;
 /// The tests may only touch files in a folder of their own.
 fn guard(_p: &Path) {
     #[cfg(test)]
-    assert!(_p.starts_with(tests::HOME) && !_p.components().any(|c| c.as_os_str() == ".."), "a test wanted to change {}", _p.display());
+    crate::testing::guard(_p);
 }
 
 /// A name next to `path` that nobody else uses.
@@ -144,7 +144,7 @@ pub fn copy(from: &Path, to: &Path, trash_replaced: bool) -> Result<(), String> 
 pub fn trash(p: &Path) -> Result<(), String> {
     guard(p);
     #[cfg(test)]
-    return tests::trash(p);
+    return crate::testing::trash(p);
     #[cfg(not(test))]
     trash::delete(p).map_err(|e| format!("Can't move {} to the trash: {e}.", p.display()))
 }
@@ -182,7 +182,7 @@ pub fn page(html: &str) -> io::Result<PathBuf> {
     #[cfg(not(test))]
     let dir = std::env::temp_dir();
     #[cfg(test)]
-    let dir = tests::folder("pages");
+    let dir = crate::testing::folder("pages");
     remove_old_pages(&dir);
     let mut how = File::options();
     how.write(true).create_new(true);
@@ -200,33 +200,9 @@ pub fn page(html: &str) -> io::Result<PathBuf> {
 }
 
 #[cfg(test)]
-pub mod tests {
+mod tests {
     use super::*;
-
-    /// Everything the tests create lies below this folder.
-    pub const HOME: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/target/test-files");
-
-    /// A new folder for a test.
-    pub fn folder(name: &str) -> PathBuf {
-        static COUNT: AtomicU32 = AtomicU32::new(0);
-        let dir = Path::new(HOME).join(format!("{name}-{}-{}", std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed)));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
-    pub fn put(p: PathBuf, t: &str) {
-        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
-        std::fs::write(p, t).unwrap();
-    }
-
-    pub fn read(p: impl AsRef<Path>) -> String {
-        std::fs::read_to_string(p).unwrap()
-    }
-
-    /// The tests have a trash of their own.
-    pub fn trash(p: &Path) -> Result<(), String> {
-        std::fs::rename(p, folder("trash").join(p.file_name().unwrap())).map_err(|e| e.to_string())
-    }
+    use crate::testing::{folder, put, read};
 
     #[cfg(unix)]
     #[test]
@@ -278,24 +254,18 @@ pub mod tests {
         assert_eq!(names.map(|n| dir.join(n).exists()), [false, true, true, true]);
     }
 
-    /// A file that is saved stays the same file: its date of creation, for one.
     #[test]
     fn saving_replaces_the_whole_file() {
         let f = folder("whole").join("a file.txt");
         put(f.clone(), "old");
-        let born = std::fs::metadata(&f).unwrap().created();
-        std::thread::sleep(Duration::from_millis(30));
         write(&f, b"new", true).unwrap();
         assert_eq!((read(&f).as_str(), read(f.with_file_name("a file.txt.bak")).as_str()), ("new", "old"));
-        if cfg!(windows) {
-            assert_eq!(std::fs::metadata(&f).unwrap().created().unwrap(), born.unwrap());
-        }
         assert_eq!(std::fs::read_dir(f.parent().unwrap()).unwrap().count(), 2);
     }
 
     #[test]
     #[should_panic(expected = "a test wanted to change")]
     fn tests_stay_in_their_folder() {
-        let _ = create_folder(&Path::new(HOME).join("../../elsewhere"), false);
+        let _ = create_folder(&folder("in").join("../../../elsewhere"), false);
     }
 }

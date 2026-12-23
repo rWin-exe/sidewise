@@ -1711,11 +1711,7 @@ fn main() { match a { B { c } => { } _ => {} } }"#;
     #[test]
     fn broken_code() {
         let bits = ["{", "}", "(", ")", "[", "]", "<", ">", ";", ",", ":", "=", "=>", "class", "struct", "A", "b", "operator", "~", "::", ".", "\n", "\"", "/*", "*/", "#if", "#else", "@", "func", "function", "fn", "type", "import", "namespace", "record", "enum", "-", "*", "this", "event", "const", "typedef", "delegate", "impl", "extension", "End Sub", "Sub", "Property", "<a", "</a>", "'", "?", "!"];
-        let mut seed = 9u64;
-        let mut rnd = |n: usize| {
-            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-            (seed >> 33) as usize % n
-        };
+        let mut rnd = crate::testing::random(9);
         for _ in 0..1500 {
             let s: String = (0..rnd(40)).map(|_| format!("{}{}", bits[rnd(bits.len())], ["", " "][rnd(2)])).collect();
             let lines = s.split('\n').count();

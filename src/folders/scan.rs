@@ -495,7 +495,7 @@ fn same_by_rules(path: &Path, a: &str, b: &str, rules: &Rules) -> bool {
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use crate::disk::tests::{folder, put};
+    use crate::testing::{folder, put};
 
     /// Two folders with one of everything.
     pub fn both() -> [PathBuf; 2] {
@@ -508,6 +508,10 @@ pub mod tests {
         put(l.join("new/deep/a.txt"), "a");
         put(r.join("gone.txt"), "g");
         put(r.join(".hidden"), "h");
+        // Windows doesn't go by the name.
+        if cfg!(windows) {
+            assert!(std::process::Command::new("attrib").arg("+h").arg(r.join(".hidden")).status().unwrap().success());
+        }
         [l, r]
     }
 

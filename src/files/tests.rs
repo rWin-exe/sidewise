@@ -1,5 +1,6 @@
 use super::*;
 use crate::settings::Settings;
+use crate::testing::{random, rounds};
 
 fn view(texts: &[&str]) -> FileView {
     let mut v = FileView::new(texts.iter().map(|t| Doc::from_text(t, Enc::Utf8, None)).collect());
@@ -76,20 +77,6 @@ fn swapping_keeps_the_place() {
     assert_eq!(v.active, Some(1));
     run(&mut v, Cmd::Swap(0, 1));
     assert_eq!((v.active, v.focus, v.panes[0].doc.lines[3].as_str()), (Some(1), 1, "Y"));
-}
-
-/// More rounds than usual if the variable MORE says how many times as many.
-fn rounds(n: usize) -> usize {
-    n * std::env::var("MORE").ok().and_then(|m| m.parse().ok()).unwrap_or(1)
-}
-
-/// Small numbers that look random but are the same each time.
-fn random(seed: u64) -> impl FnMut(usize) -> usize {
-    let mut s = seed;
-    move |n| {
-        s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-        (s >> 33) as usize % n
-    }
 }
 
 /// An original and two versions of it with a few changes each. With `twins` some
@@ -203,7 +190,7 @@ fn merging_keeps_what_was_written() {
 #[test]
 fn merges_are_those_of_git() {
     let git = |args: &[&std::ffi::OsStr]| std::process::Command::new("git").arg("merge-file").arg("-p").args(args).output();
-    let dir = crate::disk::tests::folder("git");
+    let dir = crate::testing::folder("git");
     let files = ["left", "base", "right"].map(|n| dir.join(n));
     let mut rnd = random(8);
     let (mut same, mut careful) = (0, 0);

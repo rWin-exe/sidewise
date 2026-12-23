@@ -235,16 +235,12 @@ mod tests {
     /// The system's own `patch` program must rebuild the right file.
     #[test]
     fn patches_apply() {
-        let dir = crate::disk::tests::folder("patch");
+        let dir = crate::testing::folder("patch");
         std::fs::create_dir_all(&dir).unwrap();
         if std::process::Command::new("patch").arg("--version").output().is_err() {
             return;
         }
-        let mut seed = 5u64;
-        let mut rnd = |n: u64| {
-            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-            (seed >> 33) % n
-        };
+        let mut rnd = crate::testing::random(5);
         for round in 0..60 {
             let mut make = || -> String {
                 let v: Vec<String> = (0..rnd(30)).map(|i| if rnd(4) == 0 { format!("x{}", rnd(9)) } else { format!("line {i}") }).collect();

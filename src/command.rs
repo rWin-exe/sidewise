@@ -94,6 +94,8 @@ pub enum Cmd {
     NewFolder,
     Trash,
     Options,
+    /// The options that tell which files take part.
+    Filters,
     Keys,
     About,
     NextTab,

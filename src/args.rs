@@ -86,7 +86,8 @@ mod tests {
         let a = try_it("/a /b --title Old --title New").unwrap();
         assert_eq!((a.paths.len(), a.titles), (2, vec!["Old".to_string(), "New".to_string()]));
         let m = try_it("--merge /m /b /t --result /r").unwrap();
-        assert_eq!((m.merge, m.result), (Some(["/m".into(), "/b".into(), "/t".into()]), Some("/r".into())));
+        let full = |p: &str| std::path::absolute(p).unwrap();
+        assert_eq!((m.merge, m.result), (Some([full("/m"), full("/b"), full("/t")]), Some(full("/r"))));
         assert_eq!(try_it("-- --help").unwrap().paths.len(), 1);
         assert!(try_it("--help").unwrap().say.unwrap().contains("--merge"));
         for bad in ["--merge /a /b", "--merge /a /b /c", "--result /r", "--screenshot", "--nonsense", "--merge /m /b /t --result /r /x"] {

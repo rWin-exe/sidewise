@@ -246,6 +246,7 @@ fn list(a: &Tree, b: &Tree, i: Option<usize>, j: Option<usize>, rows: &mut Vec<R
 mod tests {
     use super::super::outline::tests::read;
     use super::*;
+    use crate::testing::random;
 
     fn rows(lang: &str, one: &str, two: &str) -> Vec<String> {
         let lines = |s: &str| -> Vec<String> { s.split('\n').map(String::from).collect() };
@@ -292,11 +293,7 @@ mod tests {
     /// Every part of both files has to be in the list exactly once.
     #[test]
     fn nothing_is_lost() {
-        let mut seed = 4u64;
-        let mut rnd = |n: usize| {
-            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-            (seed >> 33) as usize % n
-        };
+        let mut rnd = random(4);
         for round in 0..2000 {
             let mut make = || {
                 let mut depth = 0;

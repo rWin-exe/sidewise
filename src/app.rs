@@ -249,7 +249,7 @@ impl App {
     /// Whether a command would do anything right now.
     fn can(&self, cmd: Cmd) -> bool {
         match cmd {
-            Cmd::NewFiles | Cmd::NewThree | Cmd::NewFolders | Cmd::OpenSession | Cmd::Quit | Cmd::Options | Cmd::Keys | Cmd::About => true,
+            Cmd::NewFiles | Cmd::NewThree | Cmd::NewFolders | Cmd::OpenSession | Cmd::Quit | Cmd::Options | Cmd::Filters | Cmd::Keys | Cmd::About => true,
             Cmd::Reopen => !self.closed.is_empty(),
             Cmd::Close => !self.tabs.is_empty(),
             Cmd::CloseOthers => self.tabs.len() > 1,
@@ -300,6 +300,7 @@ impl App {
             }
             Cmd::Quit => self.leave(self.tabs.iter().map(|t| t.id()).collect(), true, ctx),
             Cmd::Options => self.options = Some(options::Pages::new(&self.st)),
+            Cmd::Filters => self.options = Some(options::Pages::filters(&self.st)),
             Cmd::Keys | Cmd::About => self.help = Some(windows::Help { keys: cmd == Cmd::Keys, filter: String::new() }),
             Cmd::NextTab => self.show(if self.home { 0 } else { (self.cur + 1) % n }),
             Cmd::PrevTab => self.show(if self.home { n - 1 } else { (self.cur + n - 1) % n }),

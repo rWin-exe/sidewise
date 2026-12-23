@@ -294,12 +294,124 @@ fn rules(ui: &mut Ui, r: &mut Rules) {
     widgets::check(ui, &mut r.ignore_comments, "Ignore comments");
 }
 
-/// A button with an icon and its keys in the tip.
-fn button(ui: &mut Ui, app: &App, (icon, label, tip): (Icon, &str, &str), cmd: Cmd, on: bool) -> bool {
-    let tip = keys_of(ui.ctx(), cmd).map_or(tip.to_string(), |k| format!("{tip} ({k})"));
-    let r = widgets::tool(ui, Tool { icon, label, tip: &tip, enabled: app.can(cmd), on });
-    spots::note(format_args!("tool {cmd:?}"), r.rect);
-    r.clicked()
+/// The toolbar while it is being drawn.
+struct Bar<'a> {
+    app: &'a App,
+    /// Without enough room the names give way to the icons.
+    wide: bool,
+    /// What was chosen.
+    out: Option<Cmd>,
+}
+
+impl Bar<'_> {
+    /// A button with an icon, and its keys in the tip.
+    fn button(&mut self, ui: &mut Ui, icon: Icon, label: &str, tip: &str, cmd: Cmd) {
+        self.switch(ui, icon, label, tip, cmd, false);
+    }
+
+    /// The same for something that is either on or off.
+    fn switch(&mut self, ui: &mut Ui, icon: Icon, label: &str, tip: &str, cmd: Cmd, on: bool) {
+        let tip = keys_of(ui.ctx(), cmd).map_or(tip.to_string(), |k| format!("{tip} ({k})"));
+        let label = if self.wide { label } else { "" };
+        let r = widgets::tool(ui, Tool { icon, label, tip: &tip, enabled: self.app.can(cmd), on });
+        spots::note(format_args!("tool {cmd:?}"), r.rect);
+        if r.clicked() {
+            self.out = Some(cmd);
+        }
+    }
+
+    fn files(&mut self, ui: &mut Ui, v: &FileView, st: &mut Settings) {
+        let three = v.three();
+        self.button(ui, Icon::Save, "", "Save the current side", Cmd::Save);
+        self.button(ui, Icon::Undo, "", "Undo", Cmd::Undo);
+        self.button(ui, Icon::Redo, "", "Redo", Cmd::Redo);
+        widgets::divider(ui);
+        self.button(ui, Icon::Up, "Previous", "Previous difference", Cmd::Prev);
+        self.button(ui, Icon::Down, "Next", "Next difference", Cmd::Next);
+        if three {
+            self.button(ui, Icon::ChevronUp, "", "Previous conflict", Cmd::PrevConflict);
+            self.button(ui, Icon::ChevronDown, "", "Next conflict", Cmd::NextConflict);
+            widgets::divider(ui);
+            self.button(ui, Icon::Right, "Use left", "Put the left version in the middle", Cmd::ToRight);
+            self.button(ui, Icon::Left, "Use right", "Put the right version in the middle", Cmd::ToLeft);
+            self.button(ui, Icon::Merge, "Merge", "Take over every change that only one side made", Cmd::AutoMerge);
+        } else {
+            widgets::divider(ui);
+            self.button(ui, Icon::Left, "Copy left", "Copy this change to the left", Cmd::ToLeft);
+            self.button(ui, Icon::Right, "Copy right", "Copy this change to the right", Cmd::ToRight);
+        }
+        widgets::divider(ui);
+        self.button(ui, Icon::Refresh, "", "Read the files again", Cmd::Refresh);
+        self.button(ui, Icon::Swap, "", if three { "Swap the outer sides" } else { "Swap the sides" }, Cmd::Swap(0, 1 + three as usize));
+        widgets::divider(ui);
+        match v.layout {
+            _ if three => self.arrangement(ui, v.layout),
+            Layout::Stack => self.button(ui, Icon::Columns, "", "Put the files side by side", Cmd::Arrange(Layout::Side)),
+            _ => self.button(ui, Icon::Rows, "", "Put one file above the other", Cmd::Arrange(Layout::Stack)),
+        }
+        self.switch(ui, Icon::Fold, "", "Fold equal lines", Cmd::Collapse, v.collapse);
+        self.switch(ui, Icon::Structure, "", "Show classes, functions and elements", Cmd::Outline, v.outline);
+        self.switch(ui, Icon::Scroll, "", "Scroll all sides together", Cmd::SyncScroll, st.sync_scroll);
+        self.switch(ui, Icon::Wrap, "", "Wrap long lines", Cmd::Wrap, st.wrap);
+        self.switch(ui, Icon::Spaces, "", "Show spaces and tabs", Cmd::Spaces, st.show_spaces);
+        widgets::divider(ui);
+        let label = if self.wide { "Ignore" } else { "" };
+        let tool = Tool { icon: Icon::Filter, label, tip: "What the comparison leaves out", enabled: true, on: st.rules.ignores_anything() };
+        panel(ui, tool, PopupCloseBehavior::CloseOnClickOutside, |ui| rules(ui, &mut st.rules));
+    }
+
+    /// Three files can stand in more ways than one button can tell.
+    fn arrangement(&mut self, ui: &mut Ui, now: Layout) {
+        let all = [
+            (Layout::Side, Icon::Three, "Side by side"),
+            (Layout::Stack, Icon::Rows, "One above the other"),
+            (Layout::Mixed, Icon::Mixed, "Middle file below"),
+            (Layout::First, Icon::Columns, "Only left and middle"),
+            (Layout::Last, Icon::Columns, "Only middle and right"),
+        ];
+        let icon = all.iter().find(|x| x.0 == now).map_or(Icon::Three, |x| x.1);
+        let tool = Tool { icon, label: "", tip: "How the files are arranged", enabled: true, on: false };
+        panel(ui, tool, PopupCloseBehavior::CloseOnClick, |ui| {
+            for (l, _, t) in all {
+                let r = ui.radio(now == l, t);
+                spots::note(t, r.rect);
+                if r.clicked() {
+                    self.out = Some(Cmd::Arrange(l));
+                }
+            }
+        });
+    }
+
+    fn folders(&mut self, ui: &mut Ui, st: &mut Settings) {
+        self.button(ui, Icon::Up, "Previous", "Previous difference", Cmd::Prev);
+        self.button(ui, Icon::Down, "Next", "Next difference", Cmd::Next);
+        widgets::divider(ui);
+        self.button(ui, Icon::Left, "Copy left", "Copy the selected items to the left", Cmd::ToLeft);
+        self.button(ui, Icon::Right, "Copy right", "Copy the selected items to the right", Cmd::ToRight);
+        let label = |t: &'static str| if self.wide { t } else { "" };
+        let enabled = self.app.can(Cmd::MirrorRight);
+        let tool = Tool { icon: Icon::Mirror, label: label("Bring in line"), tip: "Copy everything, or make both sides equal", enabled, on: false };
+        let same = Tool { icon: Icon::NotEqual, label: label("Only differences"), tip: "Hide equal files", enabled: true, on: st.hide_same };
+        panel(ui, tool, PopupCloseBehavior::CloseOnClick, |ui| {
+            for (t, cmd) in ALL_AT_ONCE {
+                let r = ui.selectable_label(false, t);
+                spots::note(t, r.rect);
+                if r.clicked() {
+                    self.out = Some(cmd);
+                }
+            }
+        });
+        widgets::divider(ui);
+        self.button(ui, Icon::Refresh, "", "Compare again", Cmd::Refresh);
+        self.button(ui, Icon::Swap, "", "Swap the sides", Cmd::Swap(0, 1));
+        self.button(ui, Icon::Expand, "", "Open all folders", Cmd::ExpandAll);
+        self.button(ui, Icon::Collapse, "", "Close all folders", Cmd::CollapseAll);
+        widgets::divider(ui);
+        st.hide_same ^= widgets::tool(ui, same).clicked();
+        let empty = Tool { icon: Icon::Folder, label: "", tip: "Hide empty folders", enabled: true, on: st.hide_empty };
+        st.hide_empty ^= widgets::tool(ui, empty).clicked();
+        self.button(ui, Icon::Filter, "Filters", "Choose which files take part", Cmd::Filters);
+    }
 }
 
 /// A button that opens a small panel below itself.
@@ -414,137 +526,22 @@ impl App {
 
     pub(super) fn toolbar(&mut self, ui: &mut Ui) -> Option<Cmd> {
         let mut st = std::mem::take(&mut self.st);
-        let (mut out, mut filters) = (None, false);
-        let app: &App = self;
-        // Without enough room the names give way to the icons.
-        let wide = ui.available_width() > 1080.0;
-        let name = |t: &'static str| if wide { t } else { "" };
+        let mut bar = Bar { app: self, wide: ui.available_width() > 1080.0, out: None };
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
-            let mut b = |ui: &mut Ui, icon: Icon, label: &str, tip: &str, cmd: Cmd, on: bool| {
-                if button(ui, app, (icon, label, tip), cmd, on) {
-                    out = Some(cmd);
-                }
-            };
-            match app.front() {
-                Some(View::Files(v)) => {
-                    let three = v.three();
-                    b(ui, Icon::Save, "", "Save the current side", Cmd::Save, false);
-                    b(ui, Icon::Undo, "", "Undo", Cmd::Undo, false);
-                    b(ui, Icon::Redo, "", "Redo", Cmd::Redo, false);
-                    widgets::divider(ui);
-                    b(ui, Icon::Up, name("Previous"), "Previous difference", Cmd::Prev, false);
-                    b(ui, Icon::Down, name("Next"), "Next difference", Cmd::Next, false);
-                    if three {
-                        b(ui, Icon::ChevronUp, "", "Previous conflict", Cmd::PrevConflict, false);
-                        b(ui, Icon::ChevronDown, "", "Next conflict", Cmd::NextConflict, false);
-                    }
-                    widgets::divider(ui);
-                    if three {
-                        b(ui, Icon::Right, name("Use left"), "Put the left version in the middle", Cmd::ToRight, false);
-                        b(ui, Icon::Left, name("Use right"), "Put the right version in the middle", Cmd::ToLeft, false);
-                        b(ui, Icon::Merge, name("Merge"), "Take over every change that only one side made", Cmd::AutoMerge, false);
-                    } else {
-                        b(ui, Icon::Left, name("Copy left"), "Copy this change to the left", Cmd::ToLeft, false);
-                        b(ui, Icon::Right, name("Copy right"), "Copy this change to the right", Cmd::ToRight, false);
-                    }
-                    widgets::divider(ui);
-                    b(ui, Icon::Refresh, "", "Read the files again", Cmd::Refresh, false);
-                    b(ui, Icon::Swap, "", if three { "Swap the outer sides" } else { "Swap the sides" }, Cmd::Swap(0, 1 + three as usize), false);
-                    widgets::divider(ui);
-                    if three {
-                        let all = [
-                            (Layout::Side, Icon::Three, "Side by side"),
-                            (Layout::Stack, Icon::Rows, "One above the other"),
-                            (Layout::Mixed, Icon::Mixed, "Middle file below"),
-                            (Layout::First, Icon::Columns, "Only left and middle"),
-                            (Layout::Last, Icon::Columns, "Only middle and right"),
-                        ];
-                        let icon = all.iter().find(|x| x.0 == v.layout).map_or(Icon::Three, |x| x.1);
-                        panel(ui, Tool { icon, label: "", tip: "How the files are arranged", enabled: true, on: false }, PopupCloseBehavior::CloseOnClick, |ui| {
-                            for (l, _, t) in all {
-                                let r = ui.radio(v.layout == l, t);
-                                spots::note(t, r.rect);
-                                if r.clicked() {
-                                    out = Some(Cmd::Arrange(l));
-                                }
-                            }
-                        });
-                    } else if v.layout == Layout::Stack {
-                        b(ui, Icon::Columns, "", "Put the files side by side", Cmd::Arrange(Layout::Side), false);
-                    } else {
-                        b(ui, Icon::Rows, "", "Put one file above the other", Cmd::Arrange(Layout::Stack), false);
-                    }
-                    let mut b = |ui: &mut Ui, icon: Icon, tip: &str, cmd: Cmd, on: bool| {
-                        if button(ui, app, (icon, "", tip), cmd, on) {
-                            out = Some(cmd);
-                        }
-                    };
-                    b(ui, Icon::Fold, "Fold equal lines", Cmd::Collapse, v.collapse);
-                    b(ui, Icon::Structure, "Show classes, functions and elements", Cmd::Outline, v.outline);
-                    b(ui, Icon::Scroll, "Scroll all sides together", Cmd::SyncScroll, st.sync_scroll);
-                    b(ui, Icon::Wrap, "Wrap long lines", Cmd::Wrap, st.wrap);
-                    b(ui, Icon::Spaces, "Show spaces and tabs", Cmd::Spaces, st.show_spaces);
-                    widgets::divider(ui);
-                    let on = st.rules.ignores_anything();
-                    let tool = Tool { icon: Icon::Filter, label: name("Ignore"), tip: "What the comparison leaves out", enabled: true, on };
-                    panel(ui, tool, PopupCloseBehavior::CloseOnClickOutside, |ui| rules(ui, &mut st.rules));
-                }
-                Some(View::Folders(_)) => {
-                    b(ui, Icon::Up, name("Previous"), "Previous difference", Cmd::Prev, false);
-                    b(ui, Icon::Down, name("Next"), "Next difference", Cmd::Next, false);
-                    widgets::divider(ui);
-                    b(ui, Icon::Left, name("Copy left"), "Copy the selected items to the left", Cmd::ToLeft, false);
-                    b(ui, Icon::Right, name("Copy right"), "Copy the selected items to the right", Cmd::ToRight, false);
-                    let mut all = None;
-                    let tool = Tool { icon: Icon::Mirror, label: name("Bring in line"), tip: "Copy everything, or make both sides equal", enabled: app.can(Cmd::MirrorRight), on: false };
-                    panel(ui, tool, PopupCloseBehavior::CloseOnClick, |ui| {
-                        for (t, c) in ALL_AT_ONCE {
-                            let r = ui.selectable_label(false, t);
-                            spots::note(t, r.rect);
-                            if r.clicked() {
-                                all = Some(c);
-                            }
-                        }
-                    });
-                    widgets::divider(ui);
-                    let mut b = |ui: &mut Ui, icon: Icon, tip: &str, cmd: Cmd| {
-                        if button(ui, app, (icon, "", tip), cmd, false) {
-                            all = Some(cmd);
-                        }
-                    };
-                    b(ui, Icon::Refresh, "Compare again", Cmd::Refresh);
-                    b(ui, Icon::Swap, "Swap the sides", Cmd::Swap(0, 1));
-                    b(ui, Icon::Expand, "Open all folders", Cmd::ExpandAll);
-                    b(ui, Icon::Collapse, "Close all folders", Cmd::CollapseAll);
-                    out = out.or(all);
-                    widgets::divider(ui);
-                    let toggle = |ui: &mut Ui, icon: Icon, label: &str, tip: &str, on: &mut bool| {
-                        if widgets::tool(ui, Tool { icon, label, tip, enabled: true, on: *on }).clicked() {
-                            *on = !*on;
-                        }
-                    };
-                    toggle(ui, Icon::NotEqual, name("Only differences"), "Hide equal files", &mut st.hide_same);
-                    toggle(ui, Icon::Folder, "", "Hide empty folders", &mut st.hide_empty);
-                    let tool = Tool { icon: Icon::Filter, label: name("Filters"), tip: "Choose which files take part", enabled: true, on: false };
-                    filters = widgets::tool(ui, tool).clicked();
-                }
+            match self.front() {
+                Some(View::Files(v)) => bar.files(ui, v, &mut st),
+                Some(View::Folders(_)) => bar.folders(ui, &mut st),
                 None => {}
             }
             ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
-                if button(ui, app, (Icon::Gear, "", "Options"), Cmd::Options, false) {
-                    out = Some(Cmd::Options);
-                }
-                if button(ui, app, (Icon::Search, "", "Find"), Cmd::Find, false) {
-                    out = Some(Cmd::Find);
-                }
+                bar.button(ui, Icon::Gear, "", "Options", Cmd::Options);
+                bar.button(ui, Icon::Search, "", "Find", Cmd::Find);
             });
         });
+        let out = bar.out;
         self.st = st;
-        if filters {
-            self.options = Some(options::Pages::filters(&self.st));
-        }
         out
     }
 }

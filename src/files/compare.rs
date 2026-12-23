@@ -241,14 +241,7 @@ pub fn follow(regions: &mut Vec<Region>, texts: &[&[String]], p: usize, c: Chang
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn random(seed: u64) -> impl FnMut(usize) -> usize {
-        let mut s = seed;
-        move |n| {
-            s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-            (s >> 33) as usize % n
-        }
-    }
+    use crate::testing::random;
 
     fn key(n: usize) -> Key {
         Key { revs: vec![0; n], langs: vec![Lang::default(); n], rules: Rules::default(), outline: false, load: 0 }
