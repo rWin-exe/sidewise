@@ -344,7 +344,12 @@ pub fn dialog<R>(ctx: &Context, title: &str, width: f32, add: impl FnOnce(&mut U
         .backdrop_color(Color32::from_black_alpha(if style.visuals.dark_mode { 110 } else { 50 }))
         .show(ctx, |ui| {
             ui.set_width(width.min(room).max(40.0));
-            ui.label(RichText::new(title).font(theme::bold(16.0)));
+            announce(&ui.label(RichText::new(title).font(theme::bold(16.0))));
+            ctx.accesskit_node_builder(ui.unique_id(), |n| {
+                n.set_role(Role::Dialog);
+                n.set_label(title);
+                n.set_modal();
+            });
             ui.add_space(6.0);
             add(ui)
         })
@@ -431,6 +436,8 @@ pub fn path_field(ui: &mut Ui, id: Id, text: &mut String, hint: &str, name: &str
         let room = ui.available_width() - 2.0 * ui.spacing().button_padding.x - 2.0;
         let mut short = fit_path(ui, text, &font, room);
         let r = field(ui, edit(&mut short), name);
+        // Whoever hears the path instead of seeing it needs all of it.
+        ui.ctx().accesskit_node_builder(r.id, |n| n.set_value(text.as_str()));
         if r.gained_focus() {
             ui.ctx().request_repaint();
         }

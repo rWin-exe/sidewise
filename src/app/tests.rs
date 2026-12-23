@@ -171,7 +171,7 @@ impl Desk {
         self.frame();
         self.frame();
         self.ctx.disable_accesskit();
-        let nodes = std::mem::take(&mut self.nodes);
+        let nodes = &self.nodes;
         // The scroll bars of the library say what they are by their role.
         let said = |n: &Node| n.role() == Role::ScrollBar || [n.label(), n.value()].iter().flatten().any(|t| !t.trim().is_empty());
         let use_of = |n: &Node| n.supports_action(Action::Click) || n.supports_action(Action::Focus);
@@ -879,6 +879,8 @@ fn everything_has_a_name() {
     }
     d.go("key Escape; key F1");
     look(&mut d, "shortcuts");
+    let dialog = |(_, n): &&(_, egui::accesskit::Node)| n.role() == egui::accesskit::Role::Dialog;
+    assert_eq!(d.nodes.iter().find(dialog).and_then(|(_, n)| n.label()), Some("Shortcuts"));
     let (mut d, ..) = Desk::folders();
     look(&mut d, "folders");
     d.go("key Ctrl+F; type a");
