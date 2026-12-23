@@ -10,6 +10,7 @@ use crate::command::Cmd;
 use crate::files::{self, FileView, Saved};
 use crate::folders::{self, FolderView};
 use crate::icons::{self, Icon};
+use crate::note::{self, Note};
 use crate::picker::{self, Pick, Picking, Want};
 use crate::session::{self, Session, What};
 use crate::settings::{Layout, Place, Settings};
@@ -120,7 +121,7 @@ pub struct App {
     home: bool,
     closed: Vec<What>,
     pub st: Settings,
-    toast: Option<(String, Instant)>,
+    toast: Option<(Note, Instant)>,
     asked: Option<(Picking, For, Instant)>,
     leaving: Option<Leaving>,
     options: Option<options::Pages>,
@@ -163,7 +164,7 @@ impl App {
         }
     }
 
-    pub fn say(&mut self, t: impl Into<String>) {
+    pub fn say(&mut self, t: impl Into<Note>) {
         self.toast = Some((t.into(), Instant::now()));
     }
 
@@ -216,7 +217,7 @@ impl App {
                 match paths.iter().map(load).collect::<Result<Vec<_>, _>>() {
                     Ok(docs) => self.add(View::Files(Box::new(FileView::new(docs)))),
                     Err(e) => {
-                        self.say(e);
+                        self.say(Note::warn(e));
                         return false;
                     }
                 }
@@ -289,7 +290,7 @@ impl App {
                 }
                 self.st.save();
             }
-            Err(e) => self.say(e),
+            Err(e) => self.say(Note::warn(e)),
         }
     }
 
@@ -420,7 +421,7 @@ impl App {
             For::SaveSession(what) => {
                 if let Some(p) = path {
                     let done = Session::new(what, &self.st).save(&p);
-                    self.say(done.map_or_else(|e| e, |_| format!("Saved {}.", p.display())));
+                    self.say(note::of(done.map(|_| format!("Saved {}.", p.display()))));
                 }
             }
         }
@@ -594,7 +595,7 @@ impl App {
                 files::Event::NewTab(v) => self.add(View::Files(v)),
                 files::Event::Page(p) => {
                     if let Err(e) = widgets::open_outside(&p) {
-                        self.say(e);
+                        self.say(Note::warn(e));
                     }
                 }
             }

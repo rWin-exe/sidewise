@@ -145,7 +145,7 @@ impl Desk {
     }
 
     fn message(&self) -> &str {
-        self.app.toast.as_ref().map_or("", |t| &t.0)
+        self.app.toast.as_ref().map_or("", |t| &t.0.text)
     }
 
     fn tabs(&self) -> Vec<String> {

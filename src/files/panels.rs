@@ -77,7 +77,7 @@ impl FileView {
                 self.move_to(self.focus, to, false);
                 self.panes[self.focus].anchor = from;
             }
-            None => self.message = Some(format!("“{}” isn't on this side.", self.find.query.text)),
+            None => self.message = Some(format!("“{}” isn't on this side.", self.find.query.text).into()),
         }
     }
 
@@ -97,7 +97,7 @@ impl FileView {
         let Some(re) = self.find.shown().cloned() else { return };
         if self.may_change(self.focus) {
             let n = search::replace_all(&mut self.panes[self.focus].doc, &re, &self.find.query, &self.find.with);
-            self.message = Some(format!("Replaced {}.", plural(n, "place")));
+            self.message = Some(format!("Replaced {}.", plural(n, "place")).into());
         }
     }
 

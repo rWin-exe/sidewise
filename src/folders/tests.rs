@@ -28,6 +28,10 @@ fn names(v: &FolderView) -> Vec<&str> {
     v.rows.iter().map(|r| v.tree.items[r.0].name.as_str()).collect()
 }
 
+fn said(v: &FolderView) -> Option<&str> {
+    v.message.as_ref().map(|m| m.text.as_str())
+}
+
 const NONE: Modifiers = Modifiers::NONE;
 
 #[test]
@@ -59,7 +63,7 @@ fn stepping_through_differences() {
     }
     // A folder that is missing on the other side counts once.
     assert_eq!(seen, ["new", "edit.txt", "gone.txt", "gone.txt"]);
-    assert_eq!(v.message.as_deref(), Some("This is the last difference."));
+    assert_eq!(said(&v), Some("This is the last difference."));
     v.run(Cmd::Prev, &ctx, &st);
     assert_eq!(v.tree.items[v.cursor].name, "edit.txt");
 }
@@ -108,13 +112,13 @@ fn copying_asks_first() {
     v.click(at(&v, "gone.txt"), 1, NONE);
     // Nothing is selected on the left, and the selected file isn't there.
     v.run(Cmd::ToRight, &ctx, &st);
-    assert!(v.ask.is_none() && v.message.take().unwrap().starts_with("Nothing to copy"));
+    assert!(v.ask.is_none() && v.message.take().unwrap().text.starts_with("Nothing to copy"));
     v.run(Cmd::ToLeft, &ctx, &st);
     let Some(ask) = v.ask.take() else { panic!() };
     v.do_it(&ctx, &st, ask);
     assert!(v.working() && !v.can(Cmd::Refresh));
     settle(&mut v, &st);
-    assert_eq!(v.message.as_deref(), Some("1 file copied."));
+    assert_eq!(said(&v), Some("1 file copied."));
     assert_eq!(v.tree.items[at(&v, "gone.txt")].state, State::Same);
     // The selection survives a new comparison.
     assert_eq!(v.chosen(1), [at(&v, "gone.txt")]);
@@ -143,4 +147,46 @@ fn finding_names_and_texts() {
     v.look(&ctx);
     settle(&mut v, &st);
     assert_eq!(v.find.hits, [at(&v, "sub/edit.txt")]);
+}
+
+#[test]
+fn another_folder_has_to_wait_for_a_copy() {
+    let (st, ctx) = (Settings::default(), Context::default());
+    let mut v = view(both(), &st);
+    let was = v.roots.clone();
+    v.start(&ctx, "Copying", true, |_, _| std::thread::sleep(Duration::from_millis(60)));
+    // The dialog was opened before, and its answer comes now.
+    v.picked(Purpose::Root(0), Some(was[1].clone()));
+    assert!(v.working() && v.roots == was && said(&v).unwrap().starts_with("Files are still being copied"));
+}
+
+#[test]
+fn files_saved_during_a_comparison_are_compared_later() {
+    let (st, ctx) = (Settings::default(), Context::default());
+    let mut v = view(both(), &st);
+    let (file, new) = (v.roots[1].join("sub/edit.txt"), v.roots[0].join("sub/new.txt"));
+    v.start(&ctx, "Comparing", false, |_, _| std::thread::sleep(Duration::from_millis(60)));
+    std::fs::write(&file, "Hello World").unwrap();
+    v.saved(&file, &ctx, &st);
+    settle(&mut v, &st);
+    assert_eq!(v.tree.items[at(&v, "sub/edit.txt")].state, State::Same);
+    // A file nobody knew before shows up as well.
+    std::fs::write(&new, "new").unwrap();
+    v.saved(&new, &ctx, &st);
+    settle(&mut v, &st);
+    assert_eq!(v.tree.items[at(&v, "sub/new.txt")].state, State::OnlyLeft);
+}
+
+#[test]
+fn what_didnt_work_is_listed() {
+    let (st, ctx) = (Settings::default(), Context::default());
+    let mut v = view(both(), &st);
+    v.run(Cmd::AllRight, &ctx, &st);
+    let Some(ask) = v.ask.take() else { panic!() };
+    std::fs::remove_file(v.roots[0].join("new/deep/a.txt")).unwrap();
+    v.do_it(&ctx, &st, ask);
+    settle(&mut v, &st);
+    let Some(Ask::Failed(done)) = &v.ask else { panic!("{:?}", v.message) };
+    assert!(done.say == "1 file copied." && done.failed.len() == 1 && done.failed[0].contains("a.txt"));
+    assert_eq!(v.tree.items[at(&v, "sub/edit.txt")].state, State::Same);
 }

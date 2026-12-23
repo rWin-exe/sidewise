@@ -566,8 +566,8 @@ impl FolderView {
             }
         };
         more(plan.folders.len(), format!("{} created.", count(plan.folders.len(), "folder")));
-        more(plan.links, format!("Links to folders, which are left out: {}.", plan.links));
-        more(plan.unread, format!("{} can't be read and stay as they are.", count(plan.unread, "folder")));
+        more(plan.odd, format!("{} left out: links to folders, pipes and the like have no content to copy.", count(plan.odd, "item")));
+        more(plan.unread, format!("{} left out, because of missing rights to read it.", count(plan.unread, "item")));
         more(plan.gone_folders, "Folders go with everything in them, also files your filters hide.".into());
         widgets::answers(ui, &["Cancel", yes])
     }
@@ -617,6 +617,21 @@ impl FolderView {
                     widgets::check(ui, both, "Create it on both sides");
                 }
                 widgets::answers(ui, &["Cancel", "Create"])
+            }),
+            Ask::Failed(done) => widgets::dialog(ctx, "Not everything worked", 620.0, |ui| {
+                ui.label(&done.say);
+                ui.add_space(6.0);
+                ui.label(RichText::new(format!("{} didn't work:", count(done.failed.len(), "item"))).font(theme::bold(13.0)).color(theme::of(ui).danger));
+                let height = (ctx.screen_rect().height() - 300.0).clamp(60.0, 320.0);
+                ScrollArea::vertical().max_height(height).auto_shrink([false, true]).show(ui, |ui| {
+                    for f in done.failed.iter().take(200) {
+                        ui.add(egui::Label::new(f).wrap());
+                    }
+                    if done.failed.len() > 200 {
+                        ui.colored_label(theme::of(ui).soft, format!("and {} more", done.failed.len() - 200));
+                    }
+                });
+                widgets::answers(ui, &["Close"])
             }),
         };
         if browse {
@@ -670,26 +685,15 @@ impl FolderView {
                 }
                 self.ask = Some(Ask::Work { plan, title: "Copy to this folder?", into, yes: "Copy" });
             }
-            Ask::Trash { paths } => self.start(ctx, "Moving to the trash", true, move |tx, prog| {
-                prog.total.store(paths.len(), Ordering::Relaxed);
-                let mut done = Ok(());
-                for p in paths.iter().take_while(|_| !prog.stopped()) {
-                    done = disk::trash(p);
-                    if done.is_err() {
-                        break;
-                    }
-                    prog.done.fetch_add(1, Ordering::Relaxed);
-                }
-                let n = prog.done.load(Ordering::Relaxed);
-                let _ = tx.send(News::Done(done.map(|_| format!("{} moved to the trash.", count(n, "item")))));
-            }),
+            Ask::Trash { paths } => self.start(ctx, "Moving to the trash", true, move |tx, prog| drop(tx.send(News::Done(work::throw_away(&paths, prog))))),
+            Ask::Failed(_) => {}
             Ask::Rename { text, mut paths, both } => {
                 if !both {
                     paths.truncate(1);
                 }
                 match work::rename(&paths, text.trim()) {
-                    Ok(()) => self.message = Some(format!("Renamed to “{}”.", text.trim())),
-                    Err(e) => self.message = Some(e),
+                    Ok(()) => self.message = Some(format!("Renamed to “{}”.", text.trim()).into()),
+                    Err(e) => self.message = Some(Note::warn(e)),
                 }
                 self.rescan(ctx, st, None);
             }
@@ -700,7 +704,7 @@ impl FolderView {
                 }
                 let make = |p: &PathBuf| disk::create_folder(&p.join(&name), false);
                 let done = if work::good_name(&name) { places.iter().try_for_each(make) } else { Err(format!("“{name}” can't be used as a name.")) };
-                self.message = Some(done.map_or_else(|e| e, |_| format!("Created “{name}”.")));
+                self.message = Some(note::of(done.map(|_| format!("Created “{name}”."))));
                 let mut above = self.cursor;
                 while above != 0 {
                     self.open.insert(self.tree.items[above].rel.clone());

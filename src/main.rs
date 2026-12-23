@@ -9,6 +9,7 @@ mod disk;
 mod files;
 mod folders;
 mod icons;
+mod note;
 mod picker;
 #[cfg(any(test, debug_assertions))]
 mod robot;

@@ -1,6 +1,6 @@
 //! Copies, mirrors and removes files. Everything is planned first, so that the
 //! person sees what will happen, and nothing is ever deleted for good.
-use super::scan::{Progress, State, Tree};
+use super::scan::{Progress, Sort, State, Tree};
 use crate::disk;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -21,11 +21,52 @@ pub struct Plan {
     pub gone: Vec<PathBuf>,
     pub gone_files: usize,
     pub gone_folders: usize,
-    /// Links to folders, which are not copied.
-    pub links: usize,
-    /// Folders that couldn't be read. What they hold is unknown, so nothing in
-    /// them is touched.
+    /// Links that lead to a folder or nowhere, pipes and the like. There is no
+    /// content in them that could be copied.
+    pub odd: usize,
+    /// What couldn't be read. What it holds is unknown, so it isn't touched.
     pub unread: usize,
+}
+
+/// What came out of an action.
+#[derive(Debug, PartialEq)]
+pub struct Done {
+    pub say: String,
+    /// What went wrong, one line for each item.
+    pub failed: Vec<String>,
+}
+
+/// After so many failures in a row nothing else will work either: the disk is
+/// full, or it isn't there any more.
+const HOPELESS: usize = 20;
+
+/// Does something with each item. One that fails doesn't stop the others.
+/// Returns for how many it worked.
+fn each<T>(all: &[T], prog: &Progress, failed: &mut Vec<String>, act: impl Fn(&T) -> Result<(), String>) -> usize {
+    let (mut done, mut in_a_row) = (0, 0);
+    for x in all.iter().take_while(|_| !prog.stopped()) {
+        match act(x) {
+            Ok(()) => (done, in_a_row) = (done + 1, 0),
+            Err(e) => {
+                failed.push(e);
+                in_a_row += 1;
+            }
+        }
+        prog.done.fetch_add(1, Ordering::Relaxed);
+        if in_a_row >= HOPELESS {
+            failed.push("Nothing worked any more, so the rest was left alone.".into());
+            prog.stop.store(true, Ordering::Relaxed);
+        }
+    }
+    done
+}
+
+/// Moves items to the trash.
+pub fn throw_away(paths: &[PathBuf], prog: &Progress) -> Done {
+    prog.total.store(paths.len(), Ordering::Relaxed);
+    let mut failed = vec![];
+    let n = each(paths, prog, &mut failed, |p| disk::trash(p));
+    Done { say: format!("{} moved to the trash.", count(n, "item")), failed }
 }
 
 /// Which folders are created around copied files.
@@ -61,7 +102,9 @@ impl Plan {
             }
             let place = || t.place(&roots[to], to, i);
             let Some(m) = &it.side[from] else {
-                if mirror {
+                if it.state == State::Unknown {
+                    p.unread += 1;
+                } else if mirror {
                     let all = t.below(i);
                     p.gone_folders += all.iter().filter(|k| t.items[**k].dir).count();
                     p.gone_files += all.iter().filter(|k| !t.items[**k].dir).count();
@@ -70,13 +113,15 @@ impl Plan {
                 continue;
             };
             let there = it.side[to].is_some();
-            if it.dir {
+            if m.sort == Sort::Unread {
+                p.unread += 1;
+            } else if it.dir {
                 if !there {
                     p.folders.push(place());
                 }
                 todo.extend(it.kids.iter().rev());
-            } else if m.link {
-                p.links += 1;
+            } else if m.sort != Sort::Plain {
+                p.odd += 1;
             } else {
                 p.files.push(Copy { from: t.place(&roots[from], from, i), to: place(), replaces: there });
             }
@@ -96,21 +141,24 @@ impl Plan {
         let mut todo: Vec<usize> = chosen.iter().rev().copied().collect();
         while let Some(i) = todo.pop() {
             let it = &t.items[i];
-            let Some(from) = t.path(roots, side, i) else { continue };
+            let (Some(from), Some(m)) = (t.path(roots, side, i), &it.side[side]) else { continue };
             let rel = it.rel.strip_prefix(&base).unwrap_or(&it.rel);
             let mut to = match keep {
                 Keep::Flat => target.join(it.rel.file_name().unwrap_or_default()),
                 Keep::Relative => target.join(rel),
                 Keep::Full => target.join(&it.rel),
             };
+            if m.sort == Sort::Unread || it.dir && it.note.is_some() {
+                p.unread += 1;
+            }
             if it.dir {
                 if keep != Keep::Flat && !to.is_dir() {
                     p.folders.push(to);
                 }
                 todo.extend(it.kids.iter().rev());
-            } else if it.side[side].as_ref().is_some_and(|m| m.link) {
-                p.links += 1;
-            } else {
+            } else if matches!(m.sort, Sort::FolderLink | Sort::DeadLink | Sort::Special) {
+                p.odd += 1;
+            } else if m.sort == Sort::Plain {
                 // Files of the same name from different folders all survive.
                 let mut n = 2;
                 while !used.insert(to.clone()) {
@@ -123,33 +171,23 @@ impl Plan {
         p
     }
 
-    /// Does all of it; returns what happened in a few words.
-    pub fn carry_out(&self, trash_replaced: bool, prog: &Progress) -> Result<String, String> {
-        prog.total.store(self.files.len() + self.gone.len(), Ordering::Relaxed);
-        let (mut copied, mut gone) = (0, 0);
+    /// Does all of it, as far as it works.
+    pub fn carry_out(&self, trash_replaced: bool, prog: &Progress) -> Done {
+        prog.total.store(self.gone.len() + self.folders.len() + self.files.len(), Ordering::Relaxed);
+        let mut failed = vec![];
         // First what has to go: a file and a folder may share a name.
-        for p in self.gone.iter().take_while(|_| !prog.stopped()) {
-            disk::trash(p)?;
-            gone += 1;
-            prog.done.fetch_add(1, Ordering::Relaxed);
-        }
-        for d in self.folders.iter().take_while(|_| !prog.stopped()) {
-            disk::create_folder(d, true)?;
-        }
-        for f in self.files.iter().take_while(|_| !prog.stopped()) {
-            disk::copy(&f.from, &f.to, trash_replaced).map_err(|e| format!("Stopped after {}. {e}", count(copied, "file")))?;
-            copied += 1;
-            prog.done.fetch_add(1, Ordering::Relaxed);
-        }
+        let gone = each(&self.gone, prog, &mut failed, |p| disk::trash(p));
+        let made = each(&self.folders, prog, &mut failed, |d| disk::create_folder(d, true));
+        let copied = each(&self.files, prog, &mut failed, |f| disk::copy(&f.from, &f.to, trash_replaced));
         let stop = if prog.stopped() { "Stopped. " } else { "" };
         let mut say = match copied {
-            0 if !self.folders.is_empty() => count(self.folders.len(), "folder") + " created",
+            0 if made > 0 => count(made, "folder") + " created",
             n => count(n, "file") + " copied",
         };
         if gone > 0 {
             say += &format!(", {} moved to the trash", count(gone, "item"));
         }
-        Ok(format!("{stop}{say}."))
+        Done { say: format!("{stop}{say}."), failed }
     }
 }
 
@@ -206,7 +244,7 @@ mod tests {
         let p = Plan::across(&t, &roots, &[0], 0, false);
         let replaced = p.files.iter().filter(|f| f.replaces).count();
         assert_eq!((p.files.len(), p.folders.len(), replaced, p.gone.len()), (2, 2, 1, 0));
-        assert_eq!(p.carry_out(true, &Progress::default()).unwrap(), "2 files copied.");
+        assert_eq!(p.carry_out(true, &Progress::default()), Done { say: "2 files copied.".into(), failed: vec![] });
         let t = scan(&roots, &rules);
         assert_eq!((state(&t, "new"), state(&t, "sub"), state(&t, "gone.txt")), (State::Same, State::Same, State::OnlyRight));
         assert_eq!(std::fs::read_to_string(roots[1].join("sub/edit.txt")).unwrap(), "Hello World");
@@ -222,7 +260,7 @@ mod tests {
         let t = scan(&roots, &rules);
         let p = Plan::across(&t, &roots, &[0], 1, true);
         assert_eq!((p.files.len(), p.gone.len(), p.gone_files, p.gone_folders), (2, 1, 1, 2));
-        assert_eq!(p.carry_out(false, &Progress::default()).unwrap(), "2 files copied, 1 item moved to the trash.");
+        assert_eq!(p.carry_out(false, &Progress::default()).say, "2 files copied, 1 item moved to the trash.");
         let t = scan(&roots, &rules);
         assert!(t.items.iter().all(|i| i.state == State::Same) && !roots[0].join("new").exists());
         // Files the filters hide are not touched.
@@ -237,8 +275,8 @@ mod tests {
         put(roots[1].join("x/y.txt"), "in a folder");
         let rules = FolderRules::default();
         let go = |mirror: bool| Plan::across(&scan(&roots, &rules), &roots, &[0], 0, mirror).carry_out(true, &Progress::default());
-        assert!(go(false).is_err() && roots[1].join("x/y.txt").exists());
-        go(true).unwrap();
+        assert!(go(false).failed.len() == 1 && roots[1].join("x/y.txt").exists());
+        assert!(go(true).failed.is_empty());
         assert_eq!(std::fs::read_to_string(roots[1].join("x")).unwrap(), "file");
     }
 
@@ -260,6 +298,44 @@ mod tests {
         allow(0o755);
     }
 
+    /// Some folders tell the names in them but nothing else.
+    #[cfg(unix)]
+    #[test]
+    fn a_mirror_removes_nothing_it_is_unsure_about() {
+        use std::os::unix::fs::PermissionsExt;
+        let roots = both();
+        for r in &roots {
+            put(r.join("dir/a.txt"), "a");
+            put(r.join("dir/deep/b.txt"), "b");
+        }
+        let allow = |mode| std::fs::set_permissions(roots[0].join("dir"), std::fs::Permissions::from_mode(mode)).unwrap();
+        allow(0o644);
+        // Whoever may read everything can't test this.
+        if std::fs::metadata(roots[0].join("dir/a.txt")).is_err() {
+            let t = scan(&roots, &FolderRules::default());
+            for n in ["dir", "dir/a.txt", "dir/deep", "dir/deep/b.txt"] {
+                assert_eq!(state(&t, n), State::Unknown, "{n}");
+            }
+            let p = Plan::across(&t, &roots, &[0], 0, true);
+            assert!(p.unread > 0 && !p.gone.iter().any(|g| g.starts_with(roots[1].join("dir"))), "{:?}", p.gone);
+        }
+        allow(0o755);
+    }
+
+    #[test]
+    fn a_failure_doesnt_stop_the_rest() {
+        let roots = both();
+        let t = scan(&roots, &FolderRules::default());
+        let mut p = Plan::across(&t, &roots, &[0], 0, false);
+        let lost = |n: usize| Copy { from: roots[0].join("lost"), to: roots[1].join(format!("lost {n}")), replaces: false };
+        p.files.insert(0, lost(0));
+        let done = p.carry_out(true, &Progress::default());
+        assert_eq!((done.say.as_str(), done.failed.len()), ("2 files copied.", 1));
+        // But there is an end to it when nothing works.
+        let p = Plan { files: (0..500).map(lost).collect(), ..Plan::default() };
+        assert_eq!(p.carry_out(true, &Progress::default()).failed.len(), HOPELESS + 1);
+    }
+
     #[test]
     fn copying_into_a_folder() {
         let roots = both();
@@ -275,7 +351,7 @@ mod tests {
         assert_eq!(names(&chosen, Keep::Relative), ["new/deep/a.txt", "sub/x/a.txt", "sub/edit.txt"]);
         let one = [at(&t, "sub/x")];
         assert_eq!((names(&one, Keep::Relative), names(&one, Keep::Full)), (vec!["x/a.txt".to_string()], vec!["sub/x/a.txt".to_string()]));
-        Plan::into(&t, &roots, &one, 0, &target, Keep::Relative).carry_out(true, &Progress::default()).unwrap();
+        assert!(Plan::into(&t, &roots, &one, 0, &target, Keep::Relative).carry_out(true, &Progress::default()).failed.is_empty());
         assert_eq!(std::fs::read_to_string(target.join("x/a.txt")).unwrap(), "other a");
     }
 

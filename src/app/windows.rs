@@ -8,11 +8,6 @@ pub(super) struct Help {
     pub filter: String,
 }
 
-/// A message about something that went wrong deserves more time.
-fn is_bad(t: &str) -> bool {
-    ["Can't", "Couldn't"].iter().any(|s| t.starts_with(s))
-}
-
 impl App {
     pub(super) fn windows(&mut self, ctx: &Context) {
         if self.leaving.as_ref().is_some_and(|l| !l.saving) {
@@ -206,8 +201,8 @@ impl App {
     }
 
     fn toast(&mut self, ctx: &Context) {
-        let Some((text, at)) = &self.toast else { return };
-        let bad = is_bad(text);
+        let Some((Note { text, warns: bad }, at)) = &self.toast else { return };
+        let bad = *bad;
         // Long enough to read it.
         let time = 3.0 + text.chars().count() as f32 * 0.05 + if bad { 6.0 } else { 0.0 };
         let left = time - at.elapsed().as_secs_f32();

@@ -75,6 +75,10 @@ fn can_swap(_: &Metadata, _: &Metadata) -> bool {
 /// Copies a file with its date. The new one is complete before the old one goes.
 pub fn copy(from: &Path, to: &Path, trash_replaced: bool) -> Result<(), String> {
     let fail = |e: io::Error| format!("Can't copy {}: {e}", from.display());
+    // Opening a pipe would wait for somebody to write into it.
+    if !std::fs::metadata(from).map_err(fail)?.is_file() {
+        return Err(format!("Can't copy {}: it isn't an ordinary file.", from.display()));
+    }
     let to = match to.symlink_metadata() {
         Ok(m) if m.is_symlink() => to.canonicalize().map_err(fail)?,
         _ => to.to_path_buf(),
@@ -93,7 +97,7 @@ pub fn copy(from: &Path, to: &Path, trash_replaced: bool) -> Result<(), String> 
             let _ = File::options().read(true).write(cfg!(windows)).open(&near).and_then(|h| h.set_modified(t));
         }
         if trash_replaced && to.exists() {
-            trash(&to)?;
+            trash(&to).map_err(|e| format!("{e} It was not replaced; the options tell whether replaced files go to the trash."))?;
         }
         std::fs::rename(&near, &to).map_err(fail)
     })();
@@ -108,7 +112,7 @@ pub fn trash(p: &Path) -> Result<(), String> {
     #[cfg(test)]
     return tests::trash(p);
     #[cfg(not(test))]
-    trash::delete(p).map_err(|e| format!("Couldn't move {} to the trash: {e}", p.display()))
+    trash::delete(p).map_err(|e| format!("Can't move {} to the trash: {e}.", p.display()))
 }
 
 /// Creates one folder; `above` also creates the missing ones around it.

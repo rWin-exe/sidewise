@@ -8,6 +8,7 @@ mod panels;
 mod rows;
 
 use crate::command::Cmd;
+use crate::note::{self, Note};
 use crate::picker::{Pick, Want};
 use crate::settings::{Layout, Settings};
 use crate::text::diff::{Diff, Kind, Region, Side};
@@ -247,7 +248,7 @@ pub struct FileView {
     pub refused: bool,
     hidden: HashSet<&'static str>,
     pub wants: Option<(Pick, Purpose)>,
-    pub message: Option<String>,
+    pub message: Option<Note>,
     pub events: Vec<Event>,
     result_saved: bool,
     pub merge: Option<MergeTool>,
@@ -550,7 +551,7 @@ impl FileView {
             Err(e) => {
                 let pane = &mut self.panes[p];
                 pane.path_text = pane.doc.path.as_ref().map_or(String::new(), |p| p.display().to_string());
-                self.message = Some(e);
+                self.message = Some(Note::warn(e));
             }
         }
     }
@@ -578,10 +579,8 @@ impl FileView {
             }
             Purpose::Report | Purpose::Patch => {
                 let text = if what == Purpose::Report { self.report(st, false) } else { self.patch() };
-                self.message = Some(match crate::disk::write(&path, text.as_bytes(), false) {
-                    Ok(()) => format!("Saved {}.", path.display()),
-                    Err(e) => format!("Can't save {}: {e}", path.display()),
-                });
+                let done = crate::disk::write(&path, text.as_bytes(), false);
+                self.message = Some(note::of(done.map(|_| format!("Saved {}.", path.display())).map_err(|e| format!("Can't save {}: {e}", path.display()))));
             }
         }
     }
@@ -618,11 +617,11 @@ impl FileView {
         let pane = &mut self.panes[p];
         let enc = pane.doc.enc;
         if let Err(e) = pane.doc.save(path, self.keep_old) {
-            self.message = Some(e);
+            self.message = Some(Note::warn(e));
             return Saved::No;
         }
         if pane.doc.enc != enc {
-            self.message = Some(format!("Saved as {}, because {} doesn't have all of these letters.", pane.doc.enc.name(), enc.name()));
+            self.message = Some(Note::warn(format!("Saved as {}, because {} doesn't have all of these letters.", pane.doc.enc.name(), enc.name())));
         }
         pane.path_text = path.display().to_string();
         if self.merge.is_none() {
@@ -678,7 +677,7 @@ impl FileView {
                 }
                 Err(e) => {
                     self.panes[p].doc.accept_disk();
-                    self.message = Some(e);
+                    self.message = Some(Note::warn(e));
                 }
             }
         }
@@ -695,7 +694,7 @@ impl FileView {
             let disk = self.panes[p].doc.disk();
             // A merge is never thrown away without asking.
             if disk == Disk::Changed && st.watch && !self.panes[p].doc.dirty() && !self.is_result(p) {
-                self.message = Some(format!("Another program changed “{}”. It was read again.", self.panes[p].name()));
+                self.message = Some(format!("Another program changed “{}”. It was read again.", self.panes[p].name()).into());
                 self.reload(p);
             } else {
                 self.panes[p].disk = disk;
@@ -991,11 +990,12 @@ impl FileView {
             None => {
                 let what = if conflicts { "conflict" } else { "difference" };
                 let any = self.live().any(|i| !conflicts || self.regions[i].conflict);
-                self.message = Some(match (any, forward) {
+                let say = match (any, forward) {
                     (false, _) => format!("There is no {what}."),
                     (_, true) => format!("This is the last {what}."),
                     _ => format!("This is the first {what}."),
-                });
+                };
+                self.message = Some(say.into());
             }
         }
     }
@@ -1097,7 +1097,7 @@ impl FileView {
         self.active = None;
         self.then = Some(Then::Conflict);
         let left = if conflicts == 0 { "There are no conflicts.".into() } else { format!("{} left for you.", plural(conflicts, "conflict")) };
-        self.message = Some(format!("Merged {}. {left}", plural(done, "change")));
+        self.message = Some(format!("Merged {}. {left}", plural(done, "change")).into());
     }
 
     fn sides(&self) -> Vec<Side<'_>> {
@@ -1151,7 +1151,7 @@ impl FileView {
                 self.events.push(Event::Page(file));
                 self.message = Some("The comparison opens in your browser. Print it from there.".into());
             }
-            Err(e) => self.message = Some(format!("Can't prepare the page: {e}")),
+            Err(e) => self.message = Some(Note::warn(format!("Can't prepare the page: {e}"))),
         }
     }
 
@@ -1281,7 +1281,7 @@ impl FileView {
             }
             Cmd::Reveal => {
                 if let Some(Err(e)) = self.panes[f].doc.path.as_deref().map(crate::widgets::reveal) {
-                    self.message = Some(e);
+                    self.message = Some(Note::warn(e));
                 }
             }
             _ => self.edit_command(cmd, ctx),

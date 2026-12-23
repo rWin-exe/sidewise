@@ -7,6 +7,7 @@ mod work;
 
 use crate::command::Cmd;
 use crate::disk;
+use crate::note::{self, Note};
 use crate::picker::{Pick, Want};
 use crate::settings::{FolderRules, Settings};
 use eframe::egui::{self, Context, Modifiers, Pos2};
@@ -16,15 +17,15 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use work::{count, Keep, Plan};
+use work::{count, Done, Keep, Plan};
 
 enum News {
     Listed(Result<Tree, String>),
     Verdict(Verdict),
     /// Files that contain the text somebody looked for.
-    Found(Vec<PathBuf>),
-    /// An action is over, and this is what to say about it.
-    Done(Result<String, String>),
+    Found(HashSet<PathBuf>),
+    /// An action is over.
+    Done(Done),
 }
 
 struct Job {
@@ -50,6 +51,8 @@ enum Ask {
     Trash { paths: Vec<PathBuf> },
     Rename { text: String, paths: Vec<PathBuf>, both: bool },
     NewFolder { text: String, places: Vec<PathBuf>, both: bool },
+    /// Nothing to decide: an action worked only in part.
+    Failed(Done),
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -105,6 +108,8 @@ pub struct FolderView {
     job: Option<Job>,
     ask: Option<Ask>,
     seen: Option<FolderRules>,
+    /// Files saved while something else was going on, to compare them later.
+    stale: Vec<PathBuf>,
     /// The folders were not shown before: open those with changes.
     first: bool,
     /// Bring the cursor into view.
@@ -131,7 +136,7 @@ pub struct FolderView {
     /// Where the right side begins on screen.
     middle: f32,
     pub wants: Option<(Pick, Purpose)>,
-    pub message: Option<String>,
+    pub message: Option<Note>,
     pub events: Vec<Event>,
 }
 
@@ -155,6 +160,7 @@ impl FolderView {
             job: None,
             ask: None,
             seen: None,
+            stale: vec![],
             first: true,
             go: false,
             grab_focus: true,
@@ -257,7 +263,7 @@ impl FolderView {
                 }
                 Ok(News::Listed(Err(e))) => {
                     self.take_tree(Tree::default());
-                    self.message = Some(e);
+                    self.message = Some(Note::warn(e));
                 }
                 Ok(News::Verdict((i, state, note))) => {
                     let it = &mut self.tree.items[i];
@@ -269,9 +275,14 @@ impl FolderView {
                     self.find.hits = (1..self.tree.items.len()).filter(is).collect();
                     self.find_step(true);
                 }
-                Ok(News::Done(r)) => {
-                    self.message = Some(r.unwrap_or_else(|e| e));
+                Ok(News::Done(done)) => {
+                    if done.failed.is_empty() {
+                        self.message = Some(done.say.into());
+                    } else {
+                        self.ask = Some(Ask::Failed(done));
+                    }
                     self.job = None;
+                    self.stale.clear();
                     return self.rescan(ctx, st, None);
                 }
                 Err(TryRecvError::Empty) => {
@@ -288,6 +299,7 @@ impl FolderView {
                         let go = self.tree.items.iter().filter(|i| i.dir && i.state == State::Modified && deep(i));
                         self.open.extend(go.map(|i| i.rel.clone()));
                     }
+                    self.catch_up(ctx, st);
                     break;
                 }
             }
@@ -314,9 +326,16 @@ impl FolderView {
     }
 
     fn set_root(&mut self, side: usize, p: PathBuf) {
+        // Otherwise the copying would go on unseen.
+        if self.working() {
+            self.typed[side] = self.roots[side].display().to_string();
+            self.message = Some("Files are still being copied or moved. Choose another folder when that is done.".into());
+            return;
+        }
         self.typed[side] = p.display().to_string();
         self.roots[side] = p;
         self.job = None;
+        self.stale.clear();
         self.first = true;
         self.seen = None;
         self.open.clear();
@@ -336,18 +355,33 @@ impl FolderView {
     }
 
     pub fn drop_folder(&mut self, side: usize, p: PathBuf) {
-        if !self.working() {
-            self.set_root(side, p);
-        }
+        self.set_root(side, p);
     }
 
     /// Another part of the program saved this file.
     pub fn saved(&mut self, file: &Path, ctx: &Context, st: &Settings) {
-        let is = |i: &usize| (0..2).any(|s| self.tree.path(&self.roots, s, *i).is_some_and(|p| p == file));
-        if self.job.is_none() && self.roots.iter().any(|r| file.starts_with(r)) {
-            if let Some(i) = (1..self.tree.items.len()).find(is) {
-                self.rescan(ctx, st, Some(vec![i]));
+        self.stale.push(file.to_path_buf());
+        self.catch_up(ctx, st);
+    }
+
+    /// Compares what was saved meanwhile, as soon as nothing else goes on. A new
+    /// file isn't in the tree yet, so the folder it is in gets listed again.
+    fn catch_up(&mut self, ctx: &Context, st: &Settings) {
+        if self.job.is_some() || self.tree.items.is_empty() {
+            return;
+        }
+        let mut ids = BTreeSet::new();
+        for file in std::mem::take(&mut self.stale) {
+            for side in 0..2 {
+                if let Ok(rel) = file.strip_prefix(&self.roots[side]) {
+                    ids.insert(self.tree.nearest(side, rel));
+                }
             }
+        }
+        match ids.first() {
+            None => {}
+            Some(0) => self.rescan(ctx, st, None),
+            Some(_) => self.rescan(ctx, st, Some(ids.into_iter().collect())),
         }
     }
 
@@ -362,10 +396,7 @@ impl FolderView {
             }
             Purpose::Report => {
                 let done = crate::disk::write(&path, report::html(&self.tree, &self.roots).as_bytes(), false);
-                self.message = Some(match done {
-                    Ok(()) => format!("Saved {}.", path.display()),
-                    Err(e) => format!("Can't save {}: {e}", path.display()),
-                });
+                self.message = Some(note::of(done.map(|_| format!("Saved {}.", path.display())).map_err(|e| format!("Can't save {}: {e}", path.display()))));
             }
         }
     }
@@ -526,7 +557,7 @@ impl FolderView {
         };
         match next {
             Some(r) => self.pick(r.0),
-            None if all.iter().any(|r| ok(r.0)) => self.message = Some(format!("This is the {} difference.", if forward { "last" } else { "first" })),
+            None if all.iter().any(|r| ok(r.0)) => self.message = Some(format!("This is the {} difference.", if forward { "last" } else { "first" }).into()),
             None => self.message = Some("There is no difference.".into()),
         }
     }
@@ -534,8 +565,8 @@ impl FolderView {
     fn ask_across(&mut self, chosen: &[usize], from: usize, mirror: bool) {
         let plan = Plan::across(&self.tree, &self.roots, chosen, from, mirror);
         if plan.is_empty() {
-            let why = if plan.links + plan.unread > 0 { "links to folders and folders that can't be read are left alone" } else { "these items are equal, or missing on that side" };
-            self.message = Some(format!("Nothing to copy: {why}."));
+            let why = if plan.odd + plan.unread > 0 { "links to folders, pipes and what can't be read are left alone" } else { "these items are equal, or missing on that side" };
+            self.message = Some(format!("Nothing to copy: {why}.").into());
             return;
         }
         let title = match (mirror, from) {
@@ -551,7 +582,7 @@ impl FolderView {
         let (items, shown) = (&self.tree.items, self.shown(st));
         self.picked = [0, 1].map(|s| shown.iter().copied().filter(|i| items[*i].side[s].is_some() && want(&items[*i])).collect());
         let n = self.picked[0].union(&self.picked[1]).count();
-        self.message = Some(if n == 0 { "There are none.".into() } else { format!("{} selected.", count(n, "item")) });
+        self.message = Some(if n == 0 { "There are none.".into() } else { format!("{} selected.", count(n, "item")).into() });
         if let Some(s) = (0..2).find(|s| !self.picked[*s].is_empty()).filter(|_| self.picked[self.side].is_empty()) {
             self.side = s;
         }
@@ -589,7 +620,7 @@ impl FolderView {
                 }
             }
             ([], _) => self.message = Some("Select files, or one folder on each side.".into()),
-            (f, _) if f.len() > MOST_TABS => self.message = Some(format!("That would open {} tabs. Select up to {MOST_TABS} files.", f.len())),
+            (f, _) if f.len() > MOST_TABS => self.message = Some(format!("That would open {} tabs. Select up to {MOST_TABS} files.", f.len()).into()),
             _ => files.iter().for_each(|i| self.launch(*i)),
         }
     }
@@ -687,7 +718,7 @@ impl FolderView {
             }
             Cmd::Reveal => {
                 if let Err(e) = crate::widgets::reveal(&self.here()) {
-                    self.message = Some(e);
+                    self.message = Some(Note::warn(e));
                 }
             }
             Cmd::Trash => {
@@ -783,12 +814,12 @@ impl FolderView {
             self.find.hits.clear();
             self.start(ctx, "Searching", false, move |tx, prog| {
                 prog.total.store(files.len(), std::sync::atomic::Ordering::Relaxed);
-                let mut found = vec![];
+                let mut found = HashSet::new();
                 for (rel, paths) in files.into_iter().take_while(|_| !prog.stopped()) {
-                    let small = |p: &PathBuf| std::fs::metadata(p).is_ok_and(|m| m.len() < 64 << 20);
+                    let small = |p: &PathBuf| std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.len() < 64 << 20);
                     let text = |p: &PathBuf| std::fs::read(p).ok().and_then(|b| crate::text::doc::decode(&b)).map(|t| t.0.to_lowercase());
                     if paths.iter().filter(|p| small(p)).any(|p| text(p).is_some_and(|t| t.contains(&what))) {
-                        found.push(rel);
+                        found.insert(rel);
                     }
                     prog.done.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 }
@@ -810,7 +841,7 @@ impl FolderView {
         match next.copied() {
             Some(i) => self.pick(i),
             None if self.job.is_some() => {}
-            None => self.message = Some(format!("Nothing found for “{}”.", self.find.text)),
+            None => self.message = Some(format!("Nothing found for “{}”.", self.find.text).into()),
         }
     }
 }
