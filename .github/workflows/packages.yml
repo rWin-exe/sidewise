@@ -1,14 +1,13 @@
 # Builds the packages for all systems, installs each of them on a fresh computer and
-# starts it there. With a tag like v0.3.0 they go into the draft of a release, which
-# nobody sees before it gets published by hand.
+# starts it there. When it is started by hand, they go into the draft of a release,
+# which nobody else sees before it gets published. GitHub sets the tag then.
 name: Packages
 
 on:
   push:
     branches: ["**"]
-    tags: ["v*"]
-    # Counts for branches only: packages are tried whenever something about them changes,
-    # or about how the window opens.
+    # Packages are tried whenever something about them changes, or about how the window
+    # opens.
     paths: ["packaging/**", "Cargo.*", "build.rs", ".cargo/**", "src/window.rs", ".github/workflows/packages.yml"]
   workflow_dispatch:
 
@@ -16,8 +15,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: packages-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref_type == 'branch' }}
+  group: packages-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -29,7 +28,7 @@ defaults:
 
 jobs:
   tests:
-    if: github.ref_type == 'tag'
+    if: github.event_name == 'workflow_dispatch'
     uses: ./.github/workflows/tests.yml
 
   # The texts that the licenses of all libraries ask for.
@@ -38,11 +37,16 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
-      - name: Compare the tag with the version of the program
-        if: github.ref_type == 'tag'
+      - name: Make sure that this version is new
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-          [ "$GITHUB_REF_NAME" = "v$version" ] || { echo "::error::The tag $GITHUB_REF_NAME doesn't fit version $version in Cargo.toml."; exit 1; }
+          if gh api "repos/$GITHUB_REPOSITORY/releases/tags/v$version" --silent 2> /dev/null; then
+            echo "::error::Version $version is published already. Raise it in Cargo.toml first."
+            exit 1
+          fi
       - uses: actions/cache@v5
         id: tool
         with:
@@ -211,19 +215,27 @@ jobs:
         with: { name: pictures-macos, path: pictures, if-no-files-found: error }
 
   release:
-    if: github.ref_type == 'tag'
+    if: github.event_name == 'workflow_dispatch'
     needs: [tests, linux-check, windows-check, macos]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v6
       - uses: actions/download-artifact@v7
         with: { path: packages, pattern: "{linux,windows,macos}", merge-multiple: true }
       - name: Write the draft
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           cd packages
           sha256sum -- * > SHA256SUMS.txt
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --generate-notes --title "Sidewise ${GITHUB_REF_NAME#v}" -- *
+          if [ "$(gh release view "v$version" --json isDraft --jq .isDraft 2> /dev/null)" = true ]; then
+            # There is one from an earlier try. What was written into it stays.
+            gh release edit "v$version" --target "$GITHUB_SHA"
+            gh release upload "v$version" --clobber -- *
+          else
+            gh release create "v$version" --draft --target "$GITHUB_SHA" --generate-notes --title "Sidewise $version" -- *
+          fi
