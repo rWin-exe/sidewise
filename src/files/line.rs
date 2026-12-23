@@ -247,33 +247,40 @@ mod tests {
         assert!(breaks(&long, 23, 4).iter().all(|(c, b)| long[..*b].chars().count() == *c));
     }
 
-    /// What is marked, selected or clicked has to be where the letters are drawn.
+    /// What is marked, selected or clicked has to be where the letters are drawn,
+    /// however much the desktop enlarges them.
     #[test]
     fn places_and_letters_agree() {
         let ctx = egui::Context::default();
         crate::theme::begin(&ctx);
-        crate::testing::draw(&ctx, egui::RawInput::default(), |ui| {
-            for size in [8.0, 12.0, 13.0, 17.0] {
-                let m = Metrics::new(ui, size, 4);
-                for s in ["plain text, many letters long", "äöü → ß", "e\u{301}te\u{301}", "漢字 x", "a\tb\t\tc", ""] {
-                    let n = s.chars().count();
-                    let places: Vec<f32> = (0..=n).map(|col| m.x_of(ui, s, col)).collect();
-                    assert!(places.is_sorted(), "{s:?} {places:?}");
-                    for (col, x) in places.iter().enumerate() {
-                        // Several letters may stand at the same place.
-                        assert_eq!(places[m.col_at(ui, s, *x)], *x, "{s:?} {col}");
+        let long = "many letters in one line ".repeat(20);
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            // The scale counts from the next frame on.
+            ctx.set_pixels_per_point(scale);
+            crate::testing::draw(&ctx, egui::RawInput::default(), |_| {});
+            crate::testing::draw(&ctx, egui::RawInput::default(), |ui| {
+                for size in [8.0, 12.0, 13.0, 17.0] {
+                    let m = Metrics::new(ui, size, 4);
+                    for s in ["plain text", &long, "äöü → ß", "e\u{301}te\u{301}", "漢字 x", "a\tb\t\tc", ""] {
+                        let n = s.chars().count();
+                        let places: Vec<f32> = (0..=n).map(|col| m.x_of(ui, s, col)).collect();
+                        assert!(places.is_sorted(), "{s:?} {places:?}");
+                        for (col, x) in places.iter().enumerate() {
+                            // Several letters may stand at the same place.
+                            assert_eq!(places[m.col_at(ui, s, *x)], *x, "{s:?} {col}");
+                        }
+                        if s.contains('\t') {
+                            continue;
+                        }
+                        let drawn = ui.fonts_mut(|f| f.layout_no_wrap(s.into(), m.font.clone(), Color32::WHITE));
+                        for (g, x) in drawn.rows[0].glyphs.iter().zip(&places) {
+                            assert!((g.pos.x - x).abs() <= 1.0, "{scale} × {size}, {s:?}: “{}” is at {} and not at {x}", g.chr, g.pos.x);
+                        }
                     }
-                    if s.contains('\t') {
-                        continue;
-                    }
-                    let drawn = ui.fonts_mut(|f| f.layout_no_wrap(s.into(), m.font.clone(), Color32::WHITE));
-                    for (g, x) in drawn.rows[0].glyphs.iter().zip(&places) {
-                        assert!((g.pos.x - x).abs() <= 1.0, "size {size}, {s:?}: “{}” is at {} and not at {x}", g.chr, g.pos.x);
-                    }
+                    assert_eq!(m.x_of(ui, "a\tb", 2), m.cell * 4.0);
+                    assert_eq!(m.x_of(ui, "abcd\tb", 5), m.cell * 8.0);
                 }
-                assert_eq!(m.x_of(ui, "a\tb", 2), m.cell * 4.0);
-                assert_eq!(m.x_of(ui, "abcd\tb", 5), m.cell * 8.0);
-            }
-        });
+            });
+        }
     }
 }
