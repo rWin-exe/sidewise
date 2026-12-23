@@ -2,12 +2,15 @@
 //! questions and the status line.
 use super::*;
 use crate::icons::{self, Icon};
-use crate::text::search::{self, Hit, Query, MAX_HITS};
+use crate::text::search::{self, Hit, MAX_HITS, Query};
 use crate::text::structure::State;
 use crate::theme;
-use crate::widgets::{self, spots, Tool};
+use crate::widgets::{self, Tool, spots};
 use eframe::egui::text::{LayoutJob, TextFormat};
-use eframe::egui::{vec2, Align, Button, Color32, FontId, Frame, Key, Margin, Modifiers, RichText, ScrollArea, Sense, Stroke, TextEdit, Ui};
+use eframe::egui::{
+    Align, Button, Color32, FontId, Frame, Key, Margin, Modifiers, RichText, Role, ScrollArea, Sense, Stroke, TextEdit, Ui, WidgetInfo,
+    vec2,
+};
 use regex::Regex;
 
 #[derive(Default)]
@@ -35,7 +38,7 @@ impl Finder {
 impl FileView {
     pub(super) fn open_find(&mut self, replace: bool) {
         let p = &self.panes[self.focus];
-        let (a, b) = p.picked();
+        let (a, b) = p.selection();
         if a < b && a.line == b.line {
             self.find.query.text = p.doc.slice(a, b);
         }
@@ -67,26 +70,31 @@ impl FileView {
             return self.open_find(false);
         }
         self.look();
-        let (a, b) = self.panes[self.focus].picked();
+        let (a, b) = self.panes[self.focus].selection();
         let hits = &self.find.hits;
         // The place that is selected already has been seen.
-        let next = if forward { hits.iter().find(|h| h.0 >= b && **h != (a, b)).or(hits.first()) } else { hits.iter().rev().find(|h| h.1 <= a).or(hits.last()) };
+        let next = if forward {
+            hits.iter().find(|h| h.0 >= b && **h != (a, b)).or(hits.first())
+        } else {
+            hits.iter().rev().find(|h| h.1 <= a).or(hits.last())
+        };
         match next.copied() {
             Some((from, to)) => {
                 self.active = None;
                 self.move_to(self.focus, to, false);
                 self.panes[self.focus].anchor = from;
             }
-            None => self.message = Some(format!("“{}” isn't on this side.", self.find.query.text)),
+            None => self.message = Some(format!("“{}” isn't on this side.", self.find.query.text).into()),
         }
     }
 
     fn replace_one(&mut self) {
         self.look();
-        let (a, b) = self.panes[self.focus].picked();
+        let (a, b) = self.panes[self.focus].selection();
         if let (Some(re), true) = (self.find.shown().cloned(), self.find.hits.contains(&(a, b))) {
-            let found = self.panes[self.focus].doc.slice(a, b);
-            let new = search::replacement(&re, &self.find.query, &found, &self.find.with);
+            let line = &self.panes[self.focus].doc.lines[a.line];
+            let at = line.char_indices().nth(a.col).map_or(line.len(), |c| c.0);
+            let new = search::replacement(&re, &self.find.query, line, at, &self.find.with);
             self.type_in(self.focus, &new, false);
         }
         self.find_step(true);
@@ -97,7 +105,7 @@ impl FileView {
         let Some(re) = self.find.shown().cloned() else { return };
         if self.may_change(self.focus) {
             let n = search::replace_all(&mut self.panes[self.focus].doc, &re, &self.find.query, &self.find.with);
-            self.message = Some(format!("Replaced {}.", plural(n, "place")));
+            self.message = Some(format!("Replaced {}.", plural(n, "place")).into());
         }
     }
 
@@ -114,7 +122,7 @@ impl FileView {
             })
         };
         let (mut step, mut one, mut all) = (None, false, false);
-        Frame::none().fill(pal.panel).inner_margin(Margin::symmetric(10.0, 5.0)).show(ui, |ui| {
+        Frame::NONE.fill(pal.panel).inner_margin(Margin::symmetric(10, 5)).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 let (r, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
@@ -124,9 +132,8 @@ impl FileView {
                 if ui.memory(|m| m.has_focus(id)) {
                     step = enter(ui);
                 }
-                let field = TextEdit::singleline(&mut self.find.query.text).id(id).hint_text("Find on this side").desired_width(240.0);
-                let field = ui.add(field);
-                spots::note("Find on this side", field.rect);
+                let edit = TextEdit::singleline(&mut self.find.query.text).id(id).hint_text("Find on this side").desired_width(240.0);
+                let field = widgets::field(ui, edit, "Find on this side");
                 if std::mem::take(&mut self.find.grab) {
                     field.request_focus();
                     let end = self.find.query.text.chars().count();
@@ -141,8 +148,13 @@ impl FileView {
                     (&mut q.word, "Word", "Whole words only"),
                     (&mut q.regex, ".*", "Use a regular expression"),
                 ] {
-                    let b = Button::new(RichText::new(label).color(if *on { pal.accent } else { pal.soft })).fill(if *on { pal.accent_soft } else { pal.panel });
+                    let b = Button::new(RichText::new(label).color(if *on { pal.accent } else { pal.soft })).fill(if *on {
+                        pal.accent_soft
+                    } else {
+                        pal.panel
+                    });
                     let r = ui.add(b);
+                    r.widget_info(|| WidgetInfo::selected(Role::CheckBox, true, *on, tip));
                     spots::note(tip, r.rect);
                     if r.on_hover_text(tip).clicked() {
                         *on = !*on;
@@ -157,7 +169,7 @@ impl FileView {
                     step = Some(true);
                 }
                 let n = self.find.hits.len();
-                let at = self.find.hits.binary_search(&self.panes[self.focus].picked()).ok();
+                let at = self.find.hits.binary_search(&self.panes[self.focus].selection()).ok();
                 let say = match (&self.find.pattern, at) {
                     (Some(Err(e)), _) => e.clone(),
                     _ if self.find.query.text.is_empty() => String::new(),
@@ -167,7 +179,9 @@ impl FileView {
                     _ => format!("{n} found"),
                 };
                 ui.add_space(4.0);
-                ui.colored_label(if n == 0 { pal.warn } else { pal.soft }, say);
+                if !say.is_empty() {
+                    widgets::announce(&ui.colored_label(if n == 0 { pal.warn } else { pal.soft }, say));
+                }
                 ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                     if widgets::tool(ui, Tool { icon: Icon::Close, label: "", tip: "Close (Escape)", enabled: true, on: false }).clicked() {
                         self.find.open = false;
@@ -184,8 +198,8 @@ impl FileView {
                     ui.add_space(22.0);
                     let id = self.id.with("replace");
                     one |= ui.memory(|m| m.has_focus(id)) && enter(ui).is_some();
-                    let field = ui.add(TextEdit::singleline(&mut self.find.with).id(id).hint_text("Replace with").desired_width(240.0));
-                    spots::note("Replace with", field.rect);
+                    let edit = TextEdit::singleline(&mut self.find.with).id(id).hint_text("Replace with").desired_width(240.0);
+                    widgets::field(ui, edit, "Replace with");
                     let any = !self.find.hits.is_empty();
                     let r = ui.add_enabled(any, Button::new("Replace"));
                     spots::note("Replace", r.rect);
@@ -215,17 +229,20 @@ impl FileView {
         let pal = theme::of(ui);
         let mut jump = None;
         let mut alone = None;
-        let frame = Frame::none().fill(pal.window).inner_margin(Margin::symmetric(8.0, 8.0));
-        egui::SidePanel::left(self.id.with("outline")).frame(frame).default_width(280.0).width_range(180.0..=600.0).show_inside(ui, |ui| {
+        let frame = Frame::NONE.fill(pal.window).inner_margin(Margin::symmetric(8, 8));
+        egui::Panel::left(self.id.with("outline")).frame(frame).default_size(280.0).size_range(180.0..=600.0).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Structure").font(theme::bold(13.5)));
                 ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
-                    if widgets::tool(ui, Tool { icon: Icon::Close, label: "", tip: "Close the structure", enabled: true, on: false }).clicked() {
+                    if widgets::tool(ui, Tool { icon: Icon::Close, label: "", tip: "Close the structure", enabled: true, on: false })
+                        .clicked()
+                    {
                         self.outline = false;
                     }
                 });
             });
             ui.horizontal(|ui| {
+                ui.set_min_height(28.0);
                 widgets::check(ui, &mut self.outline_hide, "Hide equal parts");
                 ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                     let name = |s: Sort| match s {
@@ -233,11 +250,14 @@ impl FileView {
                         Sort::Name => "By name",
                         Sort::Kind => "By kind",
                     };
-                    egui::ComboBox::from_id_salt(self.id.with("sort")).width(86.0).selected_text(name(self.outline_sort)).show_ui(ui, |ui| {
-                        for s in [Sort::Order, Sort::Name, Sort::Kind] {
-                            ui.selectable_value(&mut self.outline_sort, s, name(s));
-                        }
-                    });
+                    egui::ComboBox::from_id_salt(self.id.with("sort")).width(86.0).selected_text(name(self.outline_sort)).show_ui(
+                        ui,
+                        |ui| {
+                            for s in [Sort::Order, Sort::Name, Sort::Kind] {
+                                ui.selectable_value(&mut self.outline_sort, s, name(s));
+                            }
+                        },
+                    );
                 });
             });
             ui.separator();
@@ -283,7 +303,7 @@ impl FileView {
                         spots::note("Compare only this part", item.rect);
                         if item.clicked() {
                             alone = both.map(|b| (r.name.clone(), b));
-                            ui.close_menu();
+                            ui.close();
                         }
                     });
                 }
@@ -307,7 +327,7 @@ impl FileView {
                     p
                 })
                 .collect();
-            self.events.push(Event::NewTab(Box::new(v)));
+            self.events.push(Event::Show(Box::new(v)));
         }
         match jump {
             Some((Some(a), b)) => self.jump(0, a.start, b.map(|b| (last, b.start))),
@@ -335,10 +355,10 @@ impl FileView {
             let to = m.aside.as_ref().unwrap_or(&self.panes[1]).name();
             let other = if m.aside.is_some() { "Show the merged file" } else { "Show the original" };
             let say = format!("Another program waits for the merged file “{to}”.");
-            match widgets::notice(ui, false, &say, &[other, "Take mine", "Take the original", "Take theirs", "Accept the result"]) {
+            match widgets::notice(ui, false, true, &say, &[other, "Take mine", "Take the original", "Take theirs", "Accept the result"]) {
                 Some(0) => self.show_base(m.aside.is_none()),
                 Some(n @ 1..=3) => self.take_all(n - 1),
-                Some(4) => self.finish(),
+                Some(4) => self.accept_merge(),
                 _ => {}
             }
         }
@@ -348,7 +368,7 @@ impl FileView {
                 Disk::Same => {}
                 Disk::Changed => {
                     let say = format!("Another program changed “{name}”.");
-                    match widgets::notice(ui, true, &say, &["Keep my version", "Read it again"]) {
+                    match widgets::notice(ui, true, false, &say, &["Keep my version", "Read it again"]) {
                         Some(1) => self.reload(p),
                         Some(_) => {
                             self.panes[p].doc.accept_disk();
@@ -359,7 +379,7 @@ impl FileView {
                 }
                 Disk::Gone => {
                     let say = format!("“{name}” was moved or deleted. Saving creates it again.");
-                    if widgets::notice(ui, true, &say, &[]).is_some() {
+                    if widgets::notice(ui, true, false, &say, &[]).is_some() {
                         self.panes[p].doc.accept_disk();
                         self.panes[p].disk = Disk::Same;
                     }
@@ -373,7 +393,6 @@ impl FileView {
         let binary = self.panes.iter().any(|p| p.doc.binary);
         let (a, b) = (&self.panes[0].doc, &self.panes[self.panes.len() - 1].doc);
         let none = self.live().next().is_none();
-        let equal = self.panes.windows(2).all(|w| w[0].doc.lines == w[1].doc.lines);
         let mut say: Vec<(&'static str, bool, String)> = vec![];
         if self.twice {
             say.push(("twice", true, "The same file is open on two sides.".into()));
@@ -383,7 +402,7 @@ impl FileView {
         }
         if empty || self.twice || !none {
             // Nothing to say about equality.
-        } else if !equal {
+        } else if !self.equal {
             say.push(("ignored", false, "The files differ only in ways the options leave out.".into()));
         } else if a.enc != b.enc || a.eol_name() != b.eol_name() {
             let what = |d: &Doc| format!("{}, {}", d.enc.name(), d.eol_name());
@@ -394,28 +413,18 @@ impl FileView {
         // Once a message no longer fits, it may show up again later.
         self.hidden.retain(|k| say.iter().any(|s| s.0 == *k));
         for (key, warn, text) in say {
-            if !self.hidden.contains(key) && widgets::notice(ui, warn, &text, &[]).is_some() {
+            if !self.hidden.contains(key) && widgets::notice(ui, warn, false, &text, &[]).is_some() {
                 self.hidden.insert(key);
             }
         }
-    }
-
-    pub(super) fn take_all(&mut self, p: usize) {
-        self.show_base(false);
-        if p == 1 {
-            // The middle holds the common original until it is edited.
-            while self.panes[1].doc.undo().is_some() {}
-        } else {
-            self.merge_all(p, 1);
-        }
-        self.finish();
     }
 
     pub(super) fn dialogs(&mut self, ctx: &Context) {
         if let Some(mut text) = self.goto.take() {
             let last = self.panes[self.focus].doc.lines.len();
             let answer = widgets::dialog(ctx, "Go to line", 300.0, |ui| {
-                let field = ui.add(TextEdit::singleline(&mut text).hint_text(format!("1 to {last}")).desired_width(f32::INFINITY));
+                let edit = TextEdit::singleline(&mut text).hint_text(format!("1 to {last}")).desired_width(f32::INFINITY);
+                let field = widgets::field(ui, edit, "Number of the line");
                 widgets::take_cursor(ui, &field);
                 widgets::answers(ui, &["Cancel", "Go"])
             });
@@ -431,14 +440,16 @@ impl FileView {
         }
         match self.ask {
             Some(Ask::Overwrite(p)) => {
-                let say = format!("Another program changed “{}” after you opened it. Saving now replaces those changes.", self.panes[p].name());
+                let say =
+                    format!("Another program changed “{}” after you opened it. Saving now replaces those changes.", self.panes[p].name());
                 let answer = widgets::dialog(ctx, "The file changed", 420.0, |ui| {
                     ui.label(say);
                     widgets::answers(ui, &["Cancel", "Save anyway"])
                 });
                 if let Some(n) = answer {
                     self.ask = None;
-                    self.refused |= n == 0 || self.save(p, false, true) != Saved::Yes;
+                    let saved = if n == 0 { Saved::No } else { self.save(p, false, true) };
+                    self.answered(saved);
                 }
             }
             Some(Ask::Reload) => {
@@ -449,7 +460,38 @@ impl FileView {
                 if let Some(n) = answer {
                     self.ask = None;
                     if n == 1 {
-                        (0..self.panes.len()).for_each(|p| self.reload(p));
+                        self.reload_all();
+                    }
+                }
+            }
+            Some(Ask::Unfinished) => {
+                let (conflicts, others) = self.missing();
+                let what = match (conflicts, others) {
+                    (0, n) => plural(n, "change"),
+                    (c, 0) => plural(c, "conflict"),
+                    (c, n) => format!("{} and {}", plural(c, "conflict"), plural(n, "other change")),
+                };
+                let one = conflicts + others == 1;
+                let say = format!(
+                    "{what} {} not in the merged file yet. If you accept it now, {} left out.",
+                    if one { "is" } else { "are" },
+                    if one { "it is" } else { "they are" }
+                );
+                let go_on = if conflicts > 0 { "Show the conflict" } else { "Merge the rest" };
+                let answer = widgets::dialog(ctx, "The merge isn't complete", 440.0, |ui| {
+                    ui.label(say);
+                    widgets::answers(ui, &["Cancel", "Accept anyway", go_on])
+                });
+                if let Some(n) = answer {
+                    self.ask = None;
+                    match n {
+                        0 => self.grab_focus = true,
+                        1 => self.finish(true),
+                        _ if conflicts > 0 => self.then = Some(Then::Conflict),
+                        _ => {
+                            self.auto_merge();
+                            self.then = Some(Then::Accept);
+                        }
                     }
                 }
             }
@@ -458,14 +500,14 @@ impl FileView {
     }
 
     /// The status line: counts on the left, facts about the side on the right.
-    pub fn status_line(&mut self, ui: &mut Ui) {
+    pub(super) fn draw_status(&mut self, ui: &mut Ui) {
         let pal = theme::of(ui);
         let s = self.status();
         ui.horizontal(|ui| {
             if s.busy {
                 ui.add(egui::Spinner::new().size(13.0).color(pal.soft));
             }
-            ui.label(s.text);
+            widgets::announce(&ui.label(s.text));
             ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().button_padding = vec2(7.0, 2.0);
                 let quiet = &mut ui.visuals_mut().widgets.inactive;
@@ -479,10 +521,9 @@ impl FileView {
                     ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
                         ui.set_min_width(150.0);
                         for l in Lang::all() {
-                            if ui.selectable_label(l == lang, l.name()).clicked() {
+                            if widgets::pick(ui, l == lang, l.name()) {
                                 self.panes[self.focus].lang = l;
                                 self.panes[self.focus].colors = None;
-                                ui.close_menu();
                             }
                         }
                     });
@@ -493,11 +534,8 @@ impl FileView {
                 }
                 let menu = widgets::menu(ui, enc.name(), |ui| {
                     for e in Enc::ALL {
-                        let r = ui.selectable_label(e.name() == enc.name(), e.name());
-                        spots::note(e.name(), r.rect);
-                        if r.clicked() {
+                        if widgets::pick(ui, e.name() == enc.name(), e.name()) {
                             self.set_enc(e);
-                            ui.close_menu();
                         }
                     }
                 });
@@ -505,11 +543,8 @@ impl FileView {
                 let menu = widgets::menu(ui, eol_name, |ui| {
                     for e in Eol::ALL {
                         let on = e == eol && !self.panes[self.focus].doc.mixed_ends();
-                        let r = ui.selectable_label(on, e.name());
-                        spots::note(e.name(), r.rect);
-                        if r.clicked() {
+                        if widgets::pick(ui, on, e.name()) {
                             self.set_eol(e);
-                            ui.close_menu();
                         }
                     }
                 });

@@ -1,0 +1,14 @@
+Sidewise contains the work of many others. These are their licenses. The one of
+Sidewise itself is in the file LICENSE.
+{{#each licenses}}
+
+================================================================================
+{{{name}}}
+
+Used by:
+{{#each used_by}}
+  {{crate.name}} {{crate.version}}
+{{/each}}
+
+{{{text}}}
+{{/each}}

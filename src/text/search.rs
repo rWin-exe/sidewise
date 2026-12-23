@@ -53,16 +53,16 @@ pub fn find_all(re: &Regex, lines: &[String]) -> Vec<Hit> {
     out
 }
 
-/// What a match is replaced with; `$1` and the like work in patterns.
-pub fn replacement(re: &Regex, q: &Query, found: &str, with: &str) -> String {
-    match re.captures(found) {
-        Some(c) if q.regex => {
-            let mut s = String::new();
-            c.expand(with, &mut s);
-            s
-        }
-        _ => with.to_string(),
+/// What the match at a byte of a line is replaced with; `$1` and the like work in
+/// patterns. The pattern has to see the whole line: what stands around a match
+/// may decide how far it goes.
+pub fn replacement(re: &Regex, q: &Query, line: &str, at: usize, with: &str) -> String {
+    let mut s = String::new();
+    match re.captures_at(line, at).filter(|_| q.regex) {
+        Some(c) => c.expand(with, &mut s),
+        None => s.push_str(with),
     }
+    s
 }
 
 /// Replaces every match; returns how many there were.
@@ -74,7 +74,7 @@ pub fn replace_all(doc: &mut Doc, re: &Regex, q: &Query, with: &str) -> usize {
         let mut at = 0;
         for r in in_line(re, l) {
             s.push_str(&l[at..r.start]);
-            s.push_str(&replacement(re, q, &l[r.clone()], with));
+            s.push_str(&replacement(re, q, l, r.start, with));
             at = r.end;
             count += 1;
         }
@@ -105,10 +105,16 @@ mod tests {
         assert_eq!(d.lines[2], "1-x 22-y");
         d.undo();
         assert_eq!(d.lines[2], "x1 y22");
+        // Here the letter behind a match decides about it.
+        d = Doc::from_text("foobar foo", Enc::Utf8, None);
+        q.text = r"(fo+)\B".into();
+        assert_eq!(replace_all(&mut d, &q.build().unwrap().unwrap(), &q, "<$1>"), 2);
+        assert_eq!(d.lines[0], "<foo>bar <fo>o");
         q.text = "(".into();
         assert!(q.build().is_err());
         q = Query { text: "$1.".into(), ..Query::default() };
         assert!(go(&q, &d).is_empty());
+        assert_eq!(replacement(&Regex::new("o").unwrap(), &q, "foo", 1, "$0"), "$0");
         assert!(Query::default().build().unwrap().is_none());
     }
 }

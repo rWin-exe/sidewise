@@ -23,6 +23,9 @@ impl What {
 /// The ending of a saved comparison, and what file dialogs call it.
 pub const KIND: (&str, &str) = ("Saved comparison", "sidewise");
 
+/// Files of this and all earlier versions can be read.
+const VERSION: u32 = 1;
+
 #[derive(Serialize, Deserialize)]
 pub struct Session {
     version: u32,
@@ -33,7 +36,7 @@ pub struct Session {
 
 impl Session {
     pub fn new(compare: What, st: &Settings) -> Session {
-        Session { version: 1, compare, rules: st.rules.clone(), folders: st.folders.clone() }
+        Session { version: VERSION, compare, rules: st.rules.clone(), folders: st.folders.clone() }
     }
 
     pub fn save(&self, to: &Path) -> Result<(), String> {
@@ -43,6 +46,10 @@ impl Session {
 
     pub fn load(from: &Path) -> Result<Session, String> {
         let text = std::fs::read_to_string(from).map_err(|e| format!("Can't open {}: {e}", from.display()))?;
+        let version = serde_json::from_str(&text).ok().and_then(|v: serde_json::Value| v.get("version")?.as_u64());
+        if version.is_some_and(|v| v > VERSION as u64) {
+            return Err(format!("{} was saved by a newer version of Sidewise.", from.display()));
+        }
         let s: Session = serde_json::from_str(&text).map_err(|_| format!("{} isn't a saved comparison.", from.display()))?;
         let sides = s.compare.paths().len();
         let fits = matches!((&s.compare, sides), (What::Files(_), 2 | 3) | (What::Folders(_), 2));
@@ -61,7 +68,7 @@ mod tests {
 
     #[test]
     fn comparisons_can_be_kept() {
-        let dir = crate::disk::tests::folder("session");
+        let dir = crate::testing::folder("session");
         let file = dir.join("mine.sidewise");
         let mut st = Settings::default();
         st.folders.exclude = "*.tmp".into();
@@ -69,8 +76,10 @@ mod tests {
         Session::new(what.clone(), &st).save(&file).unwrap();
         let back = Session::load(&file).unwrap();
         assert!(is_one(&file) && back.compare == what && back.folders == st.folders);
-        std::fs::write(&file, "{\"version\":1}").unwrap();
-        assert!(Session::load(&file).is_err());
+        for (text, why) in [("{\"version\":1}", "isn't a saved"), ("{\"version\":9}", "newer version"), ("text", "isn't a saved")] {
+            std::fs::write(&file, text).unwrap();
+            assert!(Session::load(&file).err().unwrap().contains(why), "{text}");
+        }
         assert!(Session::load(&dir.join("none")).is_err());
     }
 }

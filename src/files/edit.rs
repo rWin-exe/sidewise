@@ -1,5 +1,6 @@
 //! The cursor, typing, selecting and the mouse inside a text.
 use super::line::Metrics;
+use super::rows::Row;
 use super::*;
 use eframe::egui::{Event, EventFilter, ImeEvent, Key, Modifiers, Response, Ui, ViewportCommand};
 
@@ -52,7 +53,7 @@ impl FileView {
     }
 
     pub(super) fn type_in(&mut self, p: usize, text: &str, typed: bool) {
-        let (a, b) = self.panes[p].picked();
+        let (a, b) = self.panes[p].selection();
         if (a == b && text.is_empty()) || !self.may_change(p) {
             return;
         }
@@ -72,7 +73,7 @@ impl FileView {
                 }
             }
             Cmd::Copy | Cmd::Cut => {
-                let (a, b) = pane.picked();
+                let (a, b) = pane.selection();
                 if a < b {
                     ctx.copy_text(pane.doc.slice(a, b));
                     if cmd == Cmd::Cut {
@@ -124,14 +125,13 @@ impl FileView {
             let was = (self.panes[p].caret, self.panes[p].doc.rev);
             match e {
                 Event::Text(t) if writes && !t.chars().any(char::is_control) => self.type_in(p, &t, true),
-                Event::Ime(ImeEvent::Preedit(t)) => self.half_typed = t,
+                Event::Ime(ImeEvent::Preedit { text, .. }) => self.half_typed = text,
                 Event::Ime(ImeEvent::Commit(t)) => {
                     self.half_typed.clear();
                     if t != "\n" && t != "\r" {
                         self.type_in(p, &t, true);
                     }
                 }
-                Event::Ime(ImeEvent::Disabled) => self.half_typed.clear(),
                 Event::Paste(t) => self.type_in(p, &t, false),
                 Event::Copy => self.edit_command(Cmd::Copy, ui.ctx()),
                 Event::Cut => self.edit_command(Cmd::Cut, ui.ctx()),
@@ -213,7 +213,7 @@ impl FileView {
     fn key(&mut self, ui: &Ui, p: usize, key: Key, k: Modifiers, m: &Metrics, st: &Settings) {
         let d = &self.panes[p].doc;
         let c = self.panes[p].caret;
-        let (a, b) = self.panes[p].picked();
+        let (a, b) = self.panes[p].selection();
         let page = (self.h as isize - 2).max(1);
         // Windows reports these as clipboard events, the others as plain keys.
         if !cfg!(windows) {
@@ -277,7 +277,7 @@ impl FileView {
             return;
         }
         let d = &self.panes[p].doc;
-        let (a, b) = self.panes[p].picked();
+        let (a, b) = self.panes[p].selection();
         let tabs = d.lines.iter().any(|l| l.starts_with('\t'));
         if a.line == b.line && !out {
             let to_stop = size - a.col % size;
@@ -340,7 +340,7 @@ impl FileView {
         let (letters, bytes) = self.rows.part(p, part, text);
         let col = (letters.start + m.col_at(ui, &text[bytes], at.x - left)).min(letters.end.max(1) - 1);
         let to = Pos { line, col };
-        let (a, b) = self.panes[p].picked();
+        let (a, b) = self.panes[p].selection();
         if resp.triple_clicked() || (pressed && at.x < numbers && !shift) {
             // A whole line; dragging on takes more of them.
             let d = &self.panes[p].doc;

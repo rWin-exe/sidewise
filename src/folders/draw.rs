@@ -1,15 +1,14 @@
 //! Draws the two folders, handles mouse and keys, and asks before files change.
 use super::*;
-use crate::command::keys_of;
 use crate::icons::{self, Icon};
 use crate::text::diff::mix;
 use crate::text::doc::size_text;
-use crate::theme::{self, tint, Palette};
+use crate::theme::{self, Palette, tint};
 use crate::when::date_text;
-use crate::widgets::{self, spots, Tool};
+use crate::widgets::{self, Tool, Typed, spots};
 use eframe::egui::{
-    pos2, vec2, Align, Align2, Button, Color32, Event as Input, EventFilter, FontId, Frame, Key, Margin, Rect, Response, RichText, ScrollArea, Sense, Stroke, TextEdit, Ui,
-    UiBuilder, Vec2,
+    Align, Align2, Color32, Event as Input, EventFilter, FontId, Frame, Key, Margin, Rect, Response, RichText, Role, ScrollArea, Sense,
+    Stroke, StrokeKind, TextEdit, Ui, UiBuilder, Vec2, WidgetInfo, pos2, text::LayoutJob, vec2,
 };
 use std::sync::atomic::Ordering;
 
@@ -32,16 +31,12 @@ impl FolderView {
         self.id.with("list")
     }
 
-    pub fn path_id(&self, side: usize) -> egui::Id {
-        self.id.with(("path", side))
-    }
-
     /// Whether keys without Ctrl or Alt belong to the list.
     pub fn has_keys(&self, ctx: &Context) -> bool {
         ctx.memory(|m| m.focused().is_none_or(|f| f == self.list_id()))
     }
 
-    pub fn ui(&mut self, ui: &mut Ui, st: &mut Settings) {
+    pub(super) fn draw(&mut self, ui: &mut Ui, st: &mut Settings) {
         let ctx = ui.ctx().clone();
         let had = ui.memory(|m| m.focused());
         self.poll(&ctx, st);
@@ -75,6 +70,7 @@ impl FolderView {
         self.titles(ui, Rect::from_min_size(pos2(area.left(), area.top() + HEAD), vec2(area.width(), TITLES)), &sizes);
         let list = Rect::from_min_max(pos2(area.left(), area.top() + HEAD + TITLES), area.max);
         let resp = ui.interact(list, self.list_id(), Sense::click());
+        self.tell(&resp);
         if resp.clicked() || (ui.is_enabled() && std::mem::take(&mut self.grab_focus)) {
             resp.request_focus();
         }
@@ -88,9 +84,6 @@ impl FolderView {
             }
         }
         self.arrange(st);
-        if self.rows.is_empty() {
-            self.nothing(ui, list, st);
-        }
         let mut menu = None;
         let mut child = ui.new_child(UiBuilder::new().max_rect(list));
         let mut scroll = ScrollArea::vertical().id_salt(self.id).auto_shrink(false);
@@ -106,16 +99,21 @@ impl FolderView {
             for n in range {
                 let (i, depth) = self.rows[n];
                 let (r, resp) = ui.allocate_exact_size(vec2(area.width(), sizes.row), Sense::click());
+                let picked = self.picked.iter().any(|p| p.contains(&i));
+                resp.widget_info(|| WidgetInfo::selected(Role::TreeItem, true, picked, self.words(i)));
                 let r = Rect::from_min_size(pos2(area.left(), r.top()), r.size());
                 self.row(ui, i, depth, r, &sizes, st, resp.hovered());
                 self.row_mouse(ui, &resp, i, depth, r, &sizes);
                 resp.context_menu(|ui| menu = self.menu(ui, i));
             }
         });
-        self.scrolled = out.state.offset.y;
+        self.scrolled = out.state.clamped_offset().y;
         let line = Stroke::new(1.0_f32, pal.line);
         ui.painter().vline(area.left() + half, area.y_range(), line);
         ui.painter().vline(area.left() + half + MID, area.y_range(), line);
+        if self.rows.is_empty() {
+            self.nothing(ui, list, st);
+        }
         if let Some(c) = menu {
             self.grab_focus = true;
             self.run(c, &ctx, st);
@@ -123,13 +121,39 @@ impl FolderView {
         self.dialogs(&ctx, st);
     }
 
+    /// What there is to say about an item in the list.
+    fn state_of(it: &Item) -> &str {
+        match it.state {
+            State::Same => "Equal",
+            State::Modified if it.dir => "Something in this folder differs",
+            State::Modified => "Changed",
+            State::OnlyLeft => "Only on the left",
+            State::OnlyRight => "Only on the right",
+            State::Unknown => it.note.as_deref().unwrap_or("Not compared yet"),
+        }
+    }
+
+    fn words(&self, i: usize) -> String {
+        let it = &self.tree.items[i];
+        format!("{}. {}", it.rel.display(), Self::state_of(it))
+    }
+
+    /// Tells a screen reader about the item the keyboard is at.
+    fn tell(&self, resp: &Response) {
+        resp.widget_info(|| {
+            let mut info = WidgetInfo::labeled(Role::Tree, true, "Compared folders");
+            info.current_text_value = (self.cursor > 0 && self.cursor < self.tree.items.len()).then(|| self.words(self.cursor));
+            info
+        });
+    }
+
     fn nothing(&self, ui: &Ui, list: Rect, st: &Settings) {
         let say = if self.job.is_some() {
             "Comparing…"
         } else if !self.ready() {
             "Choose a folder on each side."
-        } else if self.tree.items.is_empty() {
-            "Nothing to show."
+        } else if let Some(why) = &self.failed {
+            why
         } else if st.hide_same && self.tree.items.iter().all(|i| i.state == State::Same) {
             "Both folders are equal."
         } else if self.tree.left_out > 0 {
@@ -137,10 +161,18 @@ impl FolderView {
         } else {
             "Both folders are empty."
         };
-        ui.painter().text(list.center() - vec2(0.0, 20.0), Align2::CENTER_CENTER, say, theme::text(15.0), theme::of(ui).soft);
+        let pal = theme::of(ui);
+        let ink = if self.failed.is_some() && self.job.is_none() { pal.warn } else { pal.soft };
+        let mut job = LayoutJob::simple(say.into(), theme::text(15.0), ink, (list.width() - 60.0).min(700.0));
+        job.halign = Align::Center;
+        let words = ui.painter().layout_job(job);
+        let at = Rect::from_center_size(list.center() - vec2(0.0, 20.0), words.size());
+        // The lines around the middle must not run through the words.
+        ui.painter().rect_filled(at.expand2(vec2(14.0, 8.0)), 0.0, pal.paper);
+        ui.painter().galley(at.center_top(), words, ink);
     }
 
-    fn head(&mut self, ui: &mut Ui, side: usize, r: Rect, st: &Settings) {
+    fn head(&mut self, ui: &mut Ui, side: usize, r: Rect, st: &mut Settings) {
         let pal = theme::of(ui);
         let on = self.side == side;
         ui.painter().rect_filled(r, 0.0, if on { pal.window } else { pal.panel });
@@ -149,32 +181,34 @@ impl FolderView {
         }
         let mut open = false;
         let mut go = None;
-        ui.allocate_new_ui(UiBuilder::new().max_rect(r.shrink2(vec2(6.0, 4.0))), |ui| {
+        ui.scope_builder(UiBuilder::new().max_rect(r.shrink2(vec2(6.0, 4.0))), |ui| {
             ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                 if self.working() {
                     ui.disable();
                 }
                 ui.spacing_mut().item_spacing.x = 3.0;
-                open = widgets::tool(ui, Tool { icon: Icon::Folder, label: "", tip: "Choose a folder for this side", enabled: true, on: false }).clicked();
+                open = widgets::tool(
+                    ui,
+                    Tool { icon: Icon::Folder, label: "", tip: "Choose a folder for this side", enabled: true, on: false },
+                )
+                .clicked();
                 let up = self.roots[side].parent().map(Path::to_path_buf);
                 let tool = Tool { icon: Icon::Up, label: "", tip: "Go to the folder above", enabled: up.is_some(), on: false };
                 if widgets::tool(ui, tool).clicked() {
                     go = up;
                 }
-                let past = widgets::past_paths(ui, self.id.with(("past", side)), &st.past_folders[side]);
+                let past = widgets::past_paths(ui, &st.past_folders[side]);
                 go = past.or(go.take());
                 let id = self.path_id(side);
-                let hint = if widgets::can_drop() { "Choose, type or drop a folder" } else { "Choose or type a folder" };
-                let field = TextEdit::singleline(&mut self.typed[side]).id(id).hint_text(hint).desired_width(f32::INFINITY);
-                let field = ui.add(field.vertical_align(Align::Center));
+                let hint = if crate::outside::can_drop() { "Choose, type or drop a folder" } else { "Choose or type a folder" };
+                let (field, typed) =
+                    widgets::path_field(ui, id, &mut self.typed[side], hint, ["Path of the left folder", "Path of the right folder"][side]);
                 spots::note(format_args!("path {side}"), field.rect);
-                if field.lost_focus() {
-                    let text = self.typed[side].trim().to_string();
-                    if ui.input(|i| i.key_pressed(Key::Enter)) && !text.is_empty() {
-                        go = Some(PathBuf::from(text));
-                    } else {
-                        self.typed[side] = self.roots[side].display().to_string();
-                    }
+                match typed {
+                    Some(Typed::Path(path)) => go = Some(path),
+                    Some(Typed::Left) => self.typed[side] = self.roots[side].display().to_string(),
+                    None if field.has_focus() || self.typed[side].is_empty() => {}
+                    None => drop(field.on_hover_text(self.typed[side].as_str())),
                 }
             });
         });
@@ -199,7 +233,7 @@ impl FolderView {
             list.push((Column::Size, "Size", x + sizes.half - sizes.size - sizes.date, sizes.size));
             list.push((Column::Date, "Changed", x + sizes.half - sizes.date, sizes.date));
         }
-        for (n, (col, name, x, w)) in list.into_iter().enumerate().filter(|x| x.1 .3 > 0.0) {
+        for (n, (col, name, x, w)) in list.into_iter().enumerate().filter(|x| x.1.3 > 0.0) {
             let at = Rect::from_min_size(pos2(x, r.top()), vec2(w, r.height()));
             let resp = ui.interact(at, self.id.with(("title", n)), Sense::click());
             if resp.hovered() {
@@ -211,7 +245,12 @@ impl FolderView {
             let end = ui.painter().text(pos2(at.left() + 10.0, at.center().y), Align2::LEFT_CENTER, name, theme::text(12.0), ink).right();
             if on && (col != Column::Name || self.sort.1) {
                 let spot = if name.is_empty() { at.center() } else { pos2(end + 10.0, at.center().y) };
-                icons::draw(ui.painter(), Rect::from_center_size(spot, Vec2::splat(12.0)), if self.sort.1 { Icon::ChevronDown } else { Icon::ChevronUp }, ink);
+                icons::draw(
+                    ui.painter(),
+                    Rect::from_center_size(spot, Vec2::splat(12.0)),
+                    if self.sort.1 { Icon::ChevronDown } else { Icon::ChevronUp },
+                    ink,
+                );
             }
             if resp.on_hover_text(if col == Column::State { "Sort by what differs" } else { "Sort by this" }).clicked() {
                 self.sort = (col, on && !self.sort.1);
@@ -246,7 +285,7 @@ impl FolderView {
                 on.rect_filled(cell, 0.0, pal.select.gamma_multiply(if self.side == side { 0.8 } else { 0.5 }));
             }
             if self.cursor == i && self.side == side && ui.memory(|m| m.has_focus(self.list_id())) {
-                on.rect_stroke(cell.shrink(0.5), 0.0, Stroke::new(1.0_f32, pal.accent));
+                on.rect_stroke(cell.shrink(0.5), 0.0, Stroke::new(1.0_f32, pal.accent), StrokeKind::Inside);
             }
             let Some(m) = &it.side[side] else { continue };
             let x = left + 8.0 + depth as f32 * DEEP;
@@ -274,7 +313,13 @@ impl FolderView {
                 on.text(pos2(cell.right() - sizes.date - 10.0, y), Align2::RIGHT_CENTER, size_text(m.size), sizes.font.clone(), pal.ink);
             }
             if let (true, Some(t)) = (sizes.date > 0.0, m.time) {
-                on.text(pos2(cell.right() - sizes.date + 8.0, y), Align2::LEFT_CENTER, date_text(t), sizes.font.clone(), self.date_ink(it, side, pal));
+                on.text(
+                    pos2(cell.right() - sizes.date + 8.0, y),
+                    Align2::LEFT_CENTER,
+                    date_text(t),
+                    sizes.font.clone(),
+                    self.date_ink(it, side, pal),
+                );
             }
         }
         let dark = ui.visuals().dark_mode;
@@ -330,15 +375,7 @@ impl FolderView {
         let Some(at) = ui.input(|i| i.pointer.hover_pos()) else { return };
         let x = at.x - r.left();
         if (sizes.half..sizes.half + MID).contains(&x) {
-            let say = match it.state {
-                State::Same => "Equal",
-                State::Modified if it.dir => "Something in this folder differs",
-                State::Modified => "Changed",
-                State::OnlyLeft => "Only on the left",
-                State::OnlyRight => "Only on the right",
-                State::Unknown => it.note.as_deref().unwrap_or("Not compared yet"),
-            };
-            resp.clone().on_hover_text_at_pointer(say);
+            resp.clone().on_hover_text_at_pointer(Self::state_of(it));
             return;
         }
         let name = ui.painter().layout_no_wrap(it.name.clone(), sizes.font.clone(), Color32::WHITE).size().x;
@@ -364,7 +401,7 @@ impl FolderView {
         }
     }
 
-    fn keys(&mut self, ui: &Ui, st: &Settings, page: usize) {
+    fn keys(&mut self, ui: &Ui, st: &mut Settings, page: usize) {
         let (events, alt) = ui.input(|i| (i.events.clone(), i.modifiers.alt));
         for e in events {
             match e {
@@ -380,7 +417,7 @@ impl FolderView {
         }
     }
 
-    fn key(&mut self, ui: &Ui, st: &Settings, key: Key, m: Modifiers, page: usize) {
+    fn key(&mut self, ui: &Ui, st: &mut Settings, key: Key, m: Modifiers, page: usize) {
         if self.rows.is_empty() {
             return;
         }
@@ -447,16 +484,22 @@ impl FolderView {
         let mut out = None;
         ui.set_min_width(230.0);
         let mut item = |ui: &mut Ui, text: &str, c: Cmd| {
-            let keys = keys_of(ui.ctx(), c).unwrap_or_default();
-            let r = ui.add_enabled(self.can(c), Button::new(text).shortcut_text(keys));
-            spots::note(text, r.rect);
-            if r.clicked() {
+            if widgets::item(ui, None, self.can(c), text, c) {
                 out = Some(c);
-                ui.close_menu();
             }
         };
         let two = self.picked[0].len() == 1 && self.picked[1].len() == 1 && self.picked[0] != self.picked[1];
-        item(ui, if two { "Compare these two" } else if self.tree.items[i].dir { "Compare this folder on its own" } else { "Compare" }, Cmd::CompareSelected);
+        item(
+            ui,
+            if two {
+                "Compare these two"
+            } else if self.tree.items[i].dir {
+                "Compare this folder on its own"
+            } else {
+                "Compare"
+            },
+            Cmd::CompareSelected,
+        );
         item(ui, "Compare again", Cmd::RefreshSelected);
         ui.separator();
         item(ui, "Copy to the right…", Cmd::ToRight);
@@ -479,7 +522,7 @@ impl FolderView {
         let pal = theme::of(ui);
         let ctx = ui.ctx().clone();
         let mut step = None;
-        Frame::none().fill(pal.panel).inner_margin(Margin::symmetric(10.0, 5.0)).show(ui, |ui| {
+        Frame::NONE.fill(pal.panel).inner_margin(Margin::symmetric(10, 5)).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
                 let (r, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
@@ -492,8 +535,7 @@ impl FolderView {
                     });
                 }
                 let hint = if self.find.inside { "Find text in the files" } else { "Find a file or folder" };
-                let field = ui.add(TextEdit::singleline(&mut self.find.text).id(id).hint_text(hint).desired_width(260.0));
-                spots::note("Find", field.rect);
+                let field = widgets::field(ui, TextEdit::singleline(&mut self.find.text).id(id).hint_text(hint).desired_width(260.0), hint);
                 if std::mem::take(&mut self.find.grab) {
                     field.request_focus();
                 }
@@ -542,7 +584,7 @@ impl FolderView {
         }
     }
 
-    fn work_dialog(ui: &mut Ui, plan: &Plan, into: &Path, yes: &str, trash: bool) -> Option<usize> {
+    fn work_dialog(ui: &mut Ui, plan: &Plan, into: &Path, mirror: bool, trash: bool) -> Option<usize> {
         let pal = theme::of(ui);
         ui.label(format!("Into {}", into.display()));
         ui.add_space(6.0);
@@ -558,7 +600,9 @@ impl FolderView {
         group(count(new.len(), "new file"), new, pal.ink);
         let old = if trash { "the old ones go to the trash" } else { "the old ones are lost" };
         group(format!("{} replaced, {old}", count(replaced.len(), "file")), replaced, pal.warn);
-        let gone = format!("{} and {} moved to the trash", count(plan.gone_files, "file"), count(plan.gone_folders, "folder"));
+        let kinds = [(plan.gone_files, "file"), (plan.gone_folders, "folder")];
+        let kinds: Vec<String> = kinds.iter().filter(|k| k.0 > 0).map(|(n, what)| count(*n, what)).collect();
+        let gone = format!("{} moved to the trash", kinds.join(" and "));
         group(gone, plan.gone.iter().map(|p| p.as_path()).collect(), pal.danger);
         let mut more = |n: usize, say: String| {
             if n > 0 {
@@ -566,10 +610,10 @@ impl FolderView {
             }
         };
         more(plan.folders.len(), format!("{} created.", count(plan.folders.len(), "folder")));
-        more(plan.links, format!("Links to folders, which are left out: {}.", plan.links));
-        more(plan.unread, format!("{} can't be read and stay as they are.", count(plan.unread, "folder")));
+        more(plan.odd, format!("{} left out: links to folders, pipes and the like have no content to copy.", count(plan.odd, "item")));
+        more(plan.unread, format!("{} left out, because of missing rights to read it.", count(plan.unread, "item")));
         more(plan.gone_folders, "Folders go with everything in them, also files your filters hide.".into());
-        widgets::answers(ui, &["Cancel", yes])
+        widgets::answers(ui, &["Cancel", if mirror { "Mirror" } else { "Copy" }])
     }
 
     fn dialogs(&mut self, ctx: &Context, st: &Settings) {
@@ -577,7 +621,9 @@ impl FolderView {
         let mut browse = false;
         let fresh = std::mem::take(&mut self.fresh);
         let answer = match &mut ask {
-            Ask::Work { plan, title, into, yes } => widgets::dialog(ctx, title, 520.0, |ui| Self::work_dialog(ui, plan, into, yes, st.trash_replaced)),
+            Ask::Work { plan, title, into, mirror } => {
+                widgets::dialog(ctx, title, 520.0, |ui| Self::work_dialog(ui, plan, into, *mirror, st.trash_replaced))
+            }
             Ask::CopyTo { chosen, target, keep, .. } => widgets::dialog(ctx, "Copy to a folder", 520.0, |ui| {
                 ui.label(format!("{} selected.", count(chosen.len(), "item")));
                 ui.add_space(6.0);
@@ -585,8 +631,8 @@ impl FolderView {
                     let b = ui.button("Choose…");
                     spots::note("Choose…", b.rect);
                     browse = b.clicked();
-                    let field = ui.add(TextEdit::singleline(target).hint_text("Folder to copy into").desired_width(f32::INFINITY));
-                    spots::note("Folder to copy into", field.rect);
+                    let edit = TextEdit::singleline(target).hint_text("Folder to copy into").desired_width(f32::INFINITY);
+                    widgets::field(ui, edit, "Folder to copy into");
                 });
                 widgets::heading(ui, "Folders around the files");
                 widgets::choice(ui, keep, Keep::Relative, "Keep them below the selected items");
@@ -600,23 +646,42 @@ impl FolderView {
                 ui.colored_label(theme::of(ui).soft, "Folders go with everything in them, also files your filters hide.");
                 widgets::answers(ui, &["Cancel", "Move to the trash"])
             }),
-            Ask::Rename { text, paths, both } => widgets::dialog(ctx, "Rename", 420.0, |ui| {
-                Self::name_field(ui, text, fresh);
+            Ask::Rename { text, paths, both, wrong } => widgets::dialog(ctx, "Rename", 420.0, |ui| {
+                Self::name_field(ui, text, fresh, wrong);
                 if paths.len() == 2 {
                     ui.add_space(4.0);
                     widgets::check(ui, both, "Rename it on both sides");
                 }
                 widgets::answers(ui, &["Cancel", "Rename"])
             }),
-            Ask::NewFolder { text, places, both } => widgets::dialog(ctx, "New folder", 420.0, |ui| {
+            Ask::NewFolder { text, places, both, wrong } => widgets::dialog(ctx, "New folder", 420.0, |ui| {
                 ui.colored_label(theme::of(ui).soft, format!("In {}", places[0].display()));
                 ui.add_space(4.0);
-                Self::name_field(ui, text, fresh);
+                Self::name_field(ui, text, fresh, wrong);
                 if places.len() == 2 {
                     ui.add_space(4.0);
                     widgets::check(ui, both, "Create it on both sides");
                 }
                 widgets::answers(ui, &["Cancel", "Create"])
+            }),
+            Ask::Failed(done) => widgets::dialog(ctx, "Not everything worked", 620.0, |ui| {
+                ui.label(&done.say);
+                ui.add_space(6.0);
+                ui.label(
+                    RichText::new(format!("{} didn't work:", count(done.failed.len(), "item")))
+                        .font(theme::bold(13.0))
+                        .color(theme::of(ui).danger),
+                );
+                let height = (ctx.content_rect().height() - 300.0).clamp(60.0, 320.0);
+                ScrollArea::vertical().max_height(height).auto_shrink([false, true]).show(ui, |ui| {
+                    for f in done.failed.iter().take(200) {
+                        ui.add(egui::Label::new(f).wrap());
+                    }
+                    if done.failed.len() > 200 {
+                        ui.colored_label(theme::of(ui).soft, format!("and {} more", done.failed.len() - 200));
+                    }
+                });
+                widgets::answers(ui, &["Close"])
             }),
         };
         if browse {
@@ -634,10 +699,10 @@ impl FolderView {
         }
     }
 
-    fn name_field(ui: &mut Ui, text: &mut String, fresh: bool) {
-        let id = ui.id().with("name");
-        let field = ui.add(TextEdit::singleline(text).id(id).desired_width(f32::INFINITY));
-        spots::note("name", field.rect);
+    /// The field for a name, and below it why the last one couldn't be used.
+    fn name_field(ui: &mut Ui, text: &mut String, fresh: bool, wrong: &Option<String>) {
+        let id = ui.scope_id().with("name");
+        let field = widgets::field(ui, TextEdit::singleline(text).id(id).desired_width(f32::INFINITY), "name");
         if fresh {
             field.request_focus();
             // Whoever renames a file rarely means its ending.
@@ -647,18 +712,23 @@ impl FolderView {
             state.cursor.set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(0), end)));
             state.store(ui.ctx(), id);
         }
+        if let Some(why) = wrong {
+            ui.add_space(2.0);
+            ui.add(egui::Label::new(RichText::new(why).color(theme::of(ui).danger)).wrap());
+            spots::note("what is wrong", ui.min_rect());
+        }
     }
 
     pub(super) fn do_it(&mut self, ctx: &Context, st: &Settings, ask: Ask) {
         let trash = st.trash_replaced;
         match ask {
-            Ask::Work { plan, yes, .. } => {
-                let what = if yes == "Mirror" { "Mirroring" } else { "Copying" };
-                self.start(ctx, what, true, move |tx, prog| drop(tx.send(News::Done(plan.carry_out(trash, prog)))));
+            Ask::Work { plan, mirror, .. } => {
+                let what = if mirror { "Mirroring" } else { "Copying" };
+                self.start(ctx, what, true, move |tx, prog| drop(tx.send(Step::Done(plan.carry_out(trash, prog)))));
             }
             Ask::CopyTo { side, chosen, target, keep } => {
-                let into = PathBuf::from(target.trim());
-                if !into.is_absolute() {
+                let into = crate::paths::typed(&target);
+                if target.trim().is_empty() {
                     self.message = Some("Choose a folder to copy into.".into());
                     self.ask = Some(Ask::CopyTo { side, chosen, target, keep });
                     return;
@@ -668,39 +738,30 @@ impl FolderView {
                 if !into.is_dir() {
                     plan.folders.insert(0, into.clone());
                 }
-                self.ask = Some(Ask::Work { plan, title: "Copy to this folder?", into, yes: "Copy" });
+                self.ask = Some(Ask::Work { plan, title: "Copy to this folder?", into, mirror: false });
             }
-            Ask::Trash { paths } => self.start(ctx, "Moving to the trash", true, move |tx, prog| {
-                prog.total.store(paths.len(), Ordering::Relaxed);
-                let mut done = Ok(());
-                for p in paths.iter().take_while(|_| !prog.stopped()) {
-                    done = disk::trash(p);
-                    if done.is_err() {
-                        break;
-                    }
-                    prog.done.fetch_add(1, Ordering::Relaxed);
+            Ask::Trash { paths } => {
+                self.start(ctx, "Moving to the trash", true, move |tx, prog| drop(tx.send(Step::Done(work::throw_away(&paths, prog)))))
+            }
+            Ask::Failed(_) => {}
+            Ask::Rename { text, paths, both, .. } => {
+                if let Err(e) = work::rename(&paths[..if both { paths.len() } else { 1 }], text.trim()) {
+                    // The person can correct the name right there.
+                    self.fresh = true;
+                    self.ask = Some(Ask::Rename { text, paths, both, wrong: Some(e) });
+                    return;
                 }
-                let n = prog.done.load(Ordering::Relaxed);
-                let _ = tx.send(News::Done(done.map(|_| format!("{} moved to the trash.", count(n, "item")))));
-            }),
-            Ask::Rename { text, mut paths, both } => {
-                if !both {
-                    paths.truncate(1);
-                }
-                match work::rename(&paths, text.trim()) {
-                    Ok(()) => self.message = Some(format!("Renamed to “{}”.", text.trim())),
-                    Err(e) => self.message = Some(e),
-                }
+                self.message = Some(format!("Renamed to “{}”.", text.trim()).into());
                 self.rescan(ctx, st, None);
             }
-            Ask::NewFolder { text, mut places, both } => {
+            Ask::NewFolder { text, places, both, .. } => {
                 let name = text.trim().to_string();
-                if !both {
-                    places.truncate(1);
+                if let Err(e) = work::new_folders(&places[..if both { places.len() } else { 1 }], &name) {
+                    self.fresh = true;
+                    self.ask = Some(Ask::NewFolder { text, places, both, wrong: Some(e) });
+                    return;
                 }
-                let make = |p: &PathBuf| disk::create_folder(&p.join(&name), false);
-                let done = if work::good_name(&name) { places.iter().try_for_each(make) } else { Err(format!("“{name}” can't be used as a name.")) };
-                self.message = Some(done.map_or_else(|e| e, |_| format!("Created “{name}”.")));
+                self.message = Some(format!("Created “{name}”.").into());
                 let mut above = self.cursor;
                 while above != 0 {
                     self.open.insert(self.tree.items[above].rel.clone());
@@ -712,7 +773,7 @@ impl FolderView {
     }
 
     /// The status line: progress, or what differs and what is selected.
-    pub fn status_line(&mut self, ui: &mut Ui) {
+    pub(super) fn draw_status(&mut self, ui: &mut Ui) {
         let pal = theme::of(ui);
         ui.horizontal(|ui| {
             if let Some(j) = &self.job {
@@ -731,16 +792,24 @@ impl FolderView {
                 return;
             }
             if self.tree.items.is_empty() {
-                ui.label(RichText::new("No folders compared yet").color(pal.soft));
+                let say = if self.failed.is_some() { "The folders could not be compared" } else { "No folders compared yet" };
+                ui.label(RichText::new(say).color(pal.soft));
                 return;
             }
             let n = |s: State| self.tree.items.iter().filter(|i| !i.dir && i.state == s).count();
-            let parts = [(State::Modified, "changed"), (State::OnlyLeft, "only on the left"), (State::OnlyRight, "only on the right"), (State::Same, "equal"), (State::Unknown, "not compared")];
-            let mut list: Vec<String> = parts.iter().map(|(s, t)| (n(*s), t)).filter(|x| x.0 > 0).map(|(n, t)| format!("{n} {t}")).collect();
+            let parts = [
+                (State::Modified, "changed"),
+                (State::OnlyLeft, "only on the left"),
+                (State::OnlyRight, "only on the right"),
+                (State::Same, "equal"),
+                (State::Unknown, "not compared"),
+            ];
+            let mut list: Vec<String> =
+                parts.iter().map(|(s, t)| (n(*s), t)).filter(|x| x.0 > 0).map(|(n, t)| format!("{n} {t}")).collect();
             if list.is_empty() {
                 list.push("No files".into());
             }
-            ui.label(list.join("  ·  "));
+            widgets::announce(&ui.label(list.join("  ·  ")));
             if self.tree.left_out > 0 {
                 let r = ui.label(RichText::new(format!("·  {} left out by the filters", self.tree.left_out)).color(pal.soft));
                 r.on_hover_text("The options tell which files take part.");
@@ -750,12 +819,20 @@ impl FolderView {
                 let now = self.picked.iter().flatten().fold(self.turn ^ self.side as u64, |h, i| mix(h, *i as u64));
                 if self.summary.0 != now {
                     let all: BTreeSet<usize> = (0..2).flat_map(|s| self.chosen(s)).collect();
-                    let size = |i: usize| self.tree.items[i].side[self.side].as_ref().or(self.tree.items[i].side[1 - self.side].as_ref()).map_or(0, |m| m.size);
+                    let size = |i: usize| {
+                        self.tree.items[i].side[self.side]
+                            .as_ref()
+                            .or(self.tree.items[i].side[1 - self.side].as_ref())
+                            .map_or(0, |m| m.size)
+                    };
                     let sum: u64 = all.iter().flat_map(|i| self.tree.below(*i)).filter(|i| !self.tree.items[*i].dir).map(size).sum();
-                    let say = if all.is_empty() { String::new() } else { format!("{} selected, {}", count(all.len(), "item"), size_text(sum)) };
+                    let say =
+                        if all.is_empty() { String::new() } else { format!("{} selected, {}", count(all.len(), "item"), size_text(sum)) };
                     self.summary = (now, say);
                 }
-                ui.label(RichText::new(&self.summary.1).color(pal.soft));
+                if !self.summary.1.is_empty() {
+                    ui.label(RichText::new(&self.summary.1).color(pal.soft));
+                }
             });
         });
     }

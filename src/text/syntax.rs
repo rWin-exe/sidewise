@@ -150,7 +150,16 @@ static LANGS: &[Grammar] = &[
         shape: Shape::Braces,
         ..PLAIN
     },
-    Grammar { name: "JSON", ends: "json json5 jsonc ipynb webmanifest", line: &["//"], block: C_BLOCK, quotes: "\"", escapes: true, words: "true false null", ..PLAIN },
+    Grammar {
+        name: "JSON",
+        ends: "json json5 jsonc ipynb webmanifest",
+        line: &["//"],
+        block: C_BLOCK,
+        quotes: "\"",
+        escapes: true,
+        words: "true false null",
+        ..PLAIN
+    },
     Grammar {
         name: "Pascal",
         ends: "pas dpr dpk pp lpr inc dfm",
@@ -216,7 +225,18 @@ static LANGS: &[Grammar] = &[
         words: "add all alter and any as asc begin between bigint bit by case cast char check column commit constraint count create cross cursor date datetime decimal declare default delete desc distinct drop else end exec execute exists foreign from full function go grant group having identity if in index inner insert int into is join key left like limit max min not null number numeric nvarchar on or order outer primary procedure references replace return returns right rollback row select set sum table then timestamp top transaction trigger union unique update use values varchar view when where while with",
         ..PLAIN
     },
-    Grammar { name: "Swift", ends: "swift", line: &["//"], block: C_BLOCK, quotes: "\"", long: &[("\"\"\"", "\"\"\"")], escapes: true, words: "as associatedtype async await break case catch class continue default defer deinit do else enum extension false fileprivate final for func get guard if import in init inout internal is lazy let mutating nil open operator override private protocol public repeat rethrows return self Self set static struct subscript super switch throw throws true try typealias unowned var weak where while", shape: Shape::Braces, ..PLAIN },
+    Grammar {
+        name: "Swift",
+        ends: "swift",
+        line: &["//"],
+        block: C_BLOCK,
+        quotes: "\"",
+        long: &[("\"\"\"", "\"\"\"")],
+        escapes: true,
+        words: "as associatedtype async await break case catch class continue default defer deinit do else enum extension false fileprivate final for func get guard if import in init inout internal is lazy let mutating nil open operator override private protocol public repeat rethrows return self Self set static struct subscript super switch throw throws true try typealias unowned var weak where while",
+        shape: Shape::Braces,
+        ..PLAIN
+    },
     Grammar {
         name: "Visual Basic",
         ends: "vb bas vbs cls frm",
@@ -380,7 +400,9 @@ fn pattern(s: &str, before: &str) -> Option<usize> {
     let word = &before[before.rfind(|c: char| !is_word(c)).map_or(0, |p| p + before[p..].chars().next().map_or(1, char::len_utf8))..];
     let fits = match before.chars().next_back() {
         None => true,
-        Some(c) if is_word(c) => ["return", "typeof", "case", "in", "of", "delete", "void", "throw", "else", "do", "yield", "await"].contains(&word),
+        Some(c) if is_word(c) => {
+            ["return", "typeof", "case", "in", "of", "delete", "void", "throw", "else", "do", "yield", "await"].contains(&word)
+        }
         Some(c) => "(,=:[!&|?{;+-*%~^".contains(c),
     };
     if !fits {
@@ -450,7 +472,11 @@ fn one_line(lang: Lang, s: &str, open: &mut Open) -> Vec<Span> {
         if is_word(c) && long.is_none() {
             let mut n = rest.find(|x: char| !(is_word(x) || (x == '-' && g.name == "CSS"))).unwrap_or(rest.len());
             // C++ writes large numbers as 1'000'000.
-            while g.name == "C / C++" && c.is_ascii_digit() && rest[n..].starts_with('\'') && rest[n + 1..].starts_with(|x: char| x.is_ascii_hexdigit()) {
+            while g.name == "C / C++"
+                && c.is_ascii_digit()
+                && rest[n..].starts_with('\'')
+                && rest[n + 1..].starts_with(|x: char| x.is_ascii_hexdigit())
+            {
                 n += 1 + rest[n + 1..].find(|x: char| !is_word(x)).unwrap_or(rest.len() - n - 1);
             }
             let w = &rest[..n];
@@ -501,12 +527,13 @@ fn one_line(lang: Lang, s: &str, open: &mut Open) -> Vec<Span> {
             out.push(Span { range: i..s.len(), tok: Tok::Comment });
             break;
         }
-        if c == '/' && g.name == "JavaScript" {
-            if let Some(n) = pattern(rest, &s[..i]) {
-                out.push(Span { range: i..i + n, tok: Tok::Text });
-                i += n;
-                continue;
-            }
+        if c == '/'
+            && g.name == "JavaScript"
+            && let Some(n) = pattern(rest, &s[..i])
+        {
+            out.push(Span { range: i..i + n, tok: Tok::Text });
+            i += n;
+            continue;
         }
         let quote = g.quotes.contains(c)
             && match g.name {
@@ -534,6 +561,7 @@ fn one_line(lang: Lang, s: &str, open: &mut Open) -> Vec<Span> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::random;
 
     fn lines(s: &str) -> Vec<String> {
         s.split('\n').map(String::from).collect()
@@ -554,7 +582,10 @@ mod tests {
     #[test]
     fn languages_are_recognized() {
         let of = |n: &str| Lang::of(Path::new(n)).name();
-        assert_eq!((of("a.CS"), of("b.tsx"), of("web.config"), of("a.unknown"), of("LICENSE")), ("C#", "JavaScript", "XML", "Plain text", "Plain text"));
+        assert_eq!(
+            (of("a.CS"), of("b.tsx"), of("web.config"), of("a.unknown"), of("LICENSE")),
+            ("C#", "JavaScript", "XML", "Plain text", "Plain text")
+        );
         for n in ["x/Dockerfile", "Makefile", ".gitignore", "CMakeLists.txt", ".git/config", "app.dockerfile"] {
             assert_eq!(of(n), "Script / settings", "{n}");
         }
@@ -590,11 +621,7 @@ mod tests {
 
     fn follows(lang: &str, some: [&str; 8]) {
         let lang = Lang::named(lang).unwrap();
-        let mut rnd = 77u64;
-        let mut next = |n: usize| {
-            rnd = rnd.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-            (rnd >> 33) as usize % n
-        };
+        let mut next = random(77);
         let mut text: Vec<String> = (0..12).map(|i| some[i % some.len()].to_string()).collect();
         let mut h = Highlight::new(lang, &text);
         for _ in 0..3000 {

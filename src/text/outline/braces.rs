@@ -3,7 +3,7 @@
 //! The text is cut into words. Everything up to a `;`, a `{` or, in some
 //! languages, the end of a line is one statement, and its first words tell
 //! what it declares. Statements inside functions are mostly passed over.
-use super::{Part, DEEPEST};
+use super::{DEEPEST, Part};
 use crate::text::syntax::{Highlight, Lang, Tok};
 use std::ops::Range;
 
@@ -42,8 +42,10 @@ struct Word<'a> {
     gap: bool,
 }
 
-const MARKS: [&str; 24] =
-    ["...", "=>", "->", "::", "==", "!=", "<=", ">=", "&&", "||", "??", "?.", "+=", "-=", "*=", "/=", "|=", "&=", "^=", "%=", "++", "--", ":=", "<-"];
+const MARKS: [&str; 24] = [
+    "...", "=>", "->", "::", "==", "!=", "<=", ">=", "&&", "||", "??", "?.", "+=", "-=", "*=", "/=", "|=", "&=", "^=", "%=", "++", "--",
+    ":=", "<-",
+];
 
 /// What stands for a pair of curly brackets inside a statement.
 const PAIR: &str = "{}";
@@ -297,17 +299,99 @@ fn chain(h: &[Word], i: usize) -> usize {
 
 /// Words that may come in front of a declaration in one of the languages.
 const BEFORE: &[&str] = &[
-    "abstract", "actual", "annotation", "async", "case", "companion", "consteval", "constexpr", "constinit", "convenience", "crossinline", "data", "declare", "default",
-    "dynamic", "expect", "explicit", "export", "extern", "external", "file", "fileprivate", "final", "fixed", "implicit", "indirect", "infix", "inline", "inner", "internal",
-    "lateinit", "lazy", "mutable", "mutating", "native", "new", "nonisolated", "nonmutating", "open", "optional", "override", "partial", "private", "protected", "pub",
-    "public", "readonly", "ref", "register", "required", "sealed", "static", "strictfp", "suspend", "synchronized", "tailrec", "thread_local", "transient", "unowned",
-    "unsafe", "value", "virtual", "volatile", "weak", "auto",
+    "abstract",
+    "actual",
+    "annotation",
+    "async",
+    "case",
+    "companion",
+    "consteval",
+    "constexpr",
+    "constinit",
+    "convenience",
+    "crossinline",
+    "data",
+    "declare",
+    "default",
+    "dynamic",
+    "expect",
+    "explicit",
+    "export",
+    "extern",
+    "external",
+    "file",
+    "fileprivate",
+    "final",
+    "fixed",
+    "implicit",
+    "indirect",
+    "infix",
+    "inline",
+    "inner",
+    "internal",
+    "lateinit",
+    "lazy",
+    "mutable",
+    "mutating",
+    "native",
+    "new",
+    "nonisolated",
+    "nonmutating",
+    "open",
+    "optional",
+    "override",
+    "partial",
+    "private",
+    "protected",
+    "pub",
+    "public",
+    "readonly",
+    "ref",
+    "register",
+    "required",
+    "sealed",
+    "static",
+    "strictfp",
+    "suspend",
+    "synchronized",
+    "tailrec",
+    "thread_local",
+    "transient",
+    "unowned",
+    "unsafe",
+    "value",
+    "virtual",
+    "volatile",
+    "weak",
+    "auto",
 ];
 
 /// Words in front of a bracket that never are the name of a function.
 const CONTROL: [&str; 24] = [
-    "if", "for", "foreach", "while", "switch", "catch", "return", "using", "lock", "match", "when", "with", "synchronized", "guard", "elseif", "else", "do", "try", "unless",
-    "until", "throw", "sizeof", "function", "func",
+    "if",
+    "for",
+    "foreach",
+    "while",
+    "switch",
+    "catch",
+    "return",
+    "using",
+    "lock",
+    "match",
+    "when",
+    "with",
+    "synchronized",
+    "guard",
+    "elseif",
+    "else",
+    "do",
+    "try",
+    "unless",
+    "until",
+    "throw",
+    "sizeof",
+    "function",
+    "func",
 ];
 
 /// C words that take brackets without being a function.
@@ -407,7 +491,20 @@ pub fn read(lang: Lang, lines: &[String], colors: &Highlight) -> Vec<Part> {
 
 impl<'a> Body<'a> {
     fn new(place: Place, owner: Option<usize>, shut: Shut) -> Body<'a> {
-        Body { place, owner, shut, goes_on: false, gap: false, lead: None, head: Vec::new(), listed: Vec::new(), deep: 0, angle: 0, tried: false, typed: false }
+        Body {
+            place,
+            owner,
+            shut,
+            goes_on: false,
+            gap: false,
+            lead: None,
+            head: Vec::new(),
+            listed: Vec::new(),
+            deep: 0,
+            angle: 0,
+            tried: false,
+            typed: false,
+        }
     }
 
     fn clear(&mut self) {
@@ -440,16 +537,58 @@ impl<'a> Reader<'a> {
         let breaks_all = self.family != Java;
         let now = self.bodies.last().unwrap();
         let Some(last) = now.head.last().filter(|_| now.deep == 0) else { return false };
-        let open = last.is == Is::Mark && !matches!(last.s, ")" | "]" | PAIR | ">" | "!" | "?" | "++" | "--" | "*") && !last.s.starts_with(|c: char| c.is_ascii_digit());
+        let open = last.is == Is::Mark
+            && !matches!(last.s, ")" | "]" | PAIR | ">" | "!" | "?" | "++" | "--" | "*")
+            && !last.s.starts_with(|c: char| c.is_ascii_digit());
         let more = matches!(
             w.s,
-            "." | "?." | "?" | ":" | "=" | "=>" | "->" | "{" | "|" | "&" | "+" | "-" | "/" | "%" | "||" | "&&" | "??" | ")" | "]" | "," | "extends" | "implements" | "where" | "throws" | "by"
+            "." | "?."
+                | "?"
+                | ":"
+                | "="
+                | "=>"
+                | "->"
+                | "{"
+                | "|"
+                | "&"
+                | "+"
+                | "-"
+                | "/"
+                | "%"
+                | "||"
+                | "&&"
+                | "??"
+                | ")"
+                | "]"
+                | ","
+                | "extends"
+                | "implements"
+                | "where"
+                | "throws"
+                | "by"
         ) || w.s == "with" && self.family == Java;
         let h = self.strip(&now.head);
         !open
             && !more
             && !h.is_empty()
-            && (breaks_all || matches!(h[0].s, "val" | "var" | "fun" | "def" | "import" | "package" | "class" | "object" | "interface" | "trait" | "type" | "typealias" | "get" | "set"))
+            && (breaks_all
+                || matches!(
+                    h[0].s,
+                    "val"
+                        | "var"
+                        | "fun"
+                        | "def"
+                        | "import"
+                        | "package"
+                        | "class"
+                        | "object"
+                        | "interface"
+                        | "trait"
+                        | "type"
+                        | "typealias"
+                        | "get"
+                        | "set"
+                ))
     }
 
     fn word(&mut self, w: Word<'a>, next: Option<&Word>) {
@@ -492,7 +631,14 @@ impl<'a> Reader<'a> {
                 }
             }
             "," if comma => self.finish(),
-            ":" if family == C && now.place == Place::Type && now.deep == 0 && now.head.last().is_some_and(|l| matches!(l.s, "public" | "private" | "protected" | "signals" | "slots" | "Q_SIGNALS" | "Q_SLOTS")) => {
+            ":" if family == C
+                && now.place == Place::Type
+                && now.deep == 0
+                && now
+                    .head
+                    .last()
+                    .is_some_and(|l| matches!(l.s, "public" | "private" | "protected" | "signals" | "slots" | "Q_SIGNALS" | "Q_SLOTS")) =>
+            {
                 now.clear();
             }
             _ => {
@@ -550,11 +696,29 @@ impl<'a> Reader<'a> {
                             end = past(h, end);
                         }
                     }
-                    let keys = ["struct", "class", "union", "enum", "typedef", "namespace", "template", "extern", "static", "inline", "using", "const", "constexpr"];
+                    let keys = [
+                        "struct",
+                        "class",
+                        "union",
+                        "enum",
+                        "typedef",
+                        "namespace",
+                        "template",
+                        "extern",
+                        "static",
+                        "inline",
+                        "using",
+                        "const",
+                        "constexpr",
+                    ];
                     if h.get(end).is_some_and(|n| keys.contains(&n.s)) { end } else { 0 }
                 }
                 // pub(crate), private(set)
-                "pub" | "private" | "fileprivate" | "internal" if matches!(self.family, Rust | Swift) && next.is_some_and(|n| n.s == "(") => past(h, 1),
+                "pub" | "private" | "fileprivate" | "internal"
+                    if matches!(self.family, Rust | Swift) && next.is_some_and(|n| n.s == "(") =>
+                {
+                    past(h, 1)
+                }
                 "class" if self.family == Swift && next.is_some_and(|n| matches!(n.s, "func" | "var" | "let")) => 1,
                 "fun" if next.is_some_and(|n| n.s == "interface") => 1,
                 "const" if matches!(self.family, Sharp | C) && next.is_some() => 1,
@@ -565,7 +729,13 @@ impl<'a> Reader<'a> {
                 "operator" if self.family == Java && named => 1,
                 "default" if self.family == C => 0,
                 s if BEFORE.contains(&s) => {
-                    let ok = named || next.is_some_and(|n| n.is == Is::Text || matches!(n.s, "*" | "[" | "@" | "#" | "~" | "&" | "::") || n.s == "(" && self.family == Sharp || n.s == "<" && self.family == Java);
+                    let ok = named
+                        || next.is_some_and(|n| {
+                            n.is == Is::Text
+                                || matches!(n.s, "*" | "[" | "@" | "#" | "~" | "&" | "::")
+                                || n.s == "(" && self.family == Sharp
+                                || n.s == "<" && self.family == Java
+                        });
                     ok as usize
                 }
                 _ => 0,
@@ -603,7 +773,12 @@ impl<'a> Reader<'a> {
         let h = self.strip(&head);
         if typed {
             self.name_behind(&head, &listed);
-        } else if whole && matches!(self.family, Sharp | Php) && place == Place::Top && h.first().is_some_and(|w| w.s == "namespace") && h.len() > 1 {
+        } else if whole
+            && matches!(self.family, Sharp | Php)
+            && place == Place::Top
+            && h.first().is_some_and(|w| w.s == "namespace")
+            && h.len() > 1
+        {
             // It holds for the rest of the file, or until the next one.
             if self.bodies.last().unwrap().shut == Shut::Never {
                 let b = self.bodies.pop().unwrap();
@@ -719,7 +894,11 @@ impl<'a> Reader<'a> {
         let made = matches!(self.family, Sharp | Java) && h.iter().rev().take(12).any(|w| w.s == "new");
         // `register(class A extends B {`: also here a class has its methods.
         let class = h.iter().rev().take(12).position(|w| w.s == "class").map(|p| h.len() - 1 - p);
-        if self.family == Script && class.is_some_and(|k| k == 0 || matches!(h[k - 1].s, "(" | "," | "=" | ":" | "=>" | "return") && !h[k..].iter().any(|w| w.s == PAIR)) {
+        if self.family == Script
+            && class.is_some_and(|k| {
+                k == 0 || matches!(h[k - 1].s, "(" | "," | "=" | ":" | "=>" | "return") && !h[k..].iter().any(|w| w.s == PAIR)
+            })
+        {
             return Place::Type;
         }
         match h.last() {
@@ -771,7 +950,10 @@ impl<'a> Reader<'a> {
         }
         if let Some(f) = self.function(h, place, true) {
             // C++: `A() : b{1} {`
-            let init = self.family == C && h[0].is == Is::Name && find(h, &[":"]).is_some() && h.last().is_some_and(|w| w.is == Is::Name || w.s == ">");
+            let init = self.family == C
+                && h[0].is == Is::Name
+                && find(h, &[":"]).is_some()
+                && h.last().is_some_and(|w| w.is == Is::Name || w.s == ">");
             return if init { within(Place::Data) } else { part(f, Place::Code) };
         }
         if let Some(f) = self.property(h, place, now.lead) {
@@ -784,7 +966,11 @@ impl<'a> Reader<'a> {
                 _ => block(place),
             };
         }
-        let made = self.family == C && matches!(place, Place::Top | Place::Type) && h.len() > 1 && h[0].is == Is::Name && !CONTROL.contains(&h[0].s);
+        let made = self.family == C
+            && matches!(place, Place::Top | Place::Type)
+            && h.len() > 1
+            && h[0].is == Is::Name
+            && !CONTROL.contains(&h[0].s);
         if made && h.last().is_some_and(|w| w.is == Is::Name || w.s == "]") {
             return within(Place::Data);
         }
@@ -964,7 +1150,11 @@ impl<'a> Reader<'a> {
                             continue;
                         }
                         // `EXPORT(int) name(…)`: the second one counts.
-                        let more = h.get(end).filter(|w| w.is == Is::Name && !w.s.starts_with('_') && !matches!(w.s, "const" | "noexcept" | "override" | "final" | "volatile" | "throw" | "requires" | "try"));
+                        let more = h.get(end).filter(|w| {
+                            w.is == Is::Name
+                                && !w.s.starts_with('_')
+                                && !matches!(w.s, "const" | "noexcept" | "override" | "final" | "volatile" | "throw" | "requires" | "try")
+                        });
                         let second = more.and_then(|_| self.call(&h[end..])).filter(|c| !h[end..][c.0.start].s.starts_with('_'));
                         return Some(match second {
                             Some((a, b)) => (a.start + end..a.end + end, b.start + end..b.end + end),
@@ -985,7 +1175,8 @@ impl<'a> Reader<'a> {
     fn function(&self, h: &[Word], place: Place, brace: bool) -> Option<Found> {
         let what = if place == Place::Type { "method" } else { "function" };
         let key = h.first()?.s;
-        let keyed = matches!((self.family, key), (Rust, "fn") | (Go | Swift, "func") | (Java, "fun" | "def") | (Script | Php, "function")) && !h.get(1).is_some_and(|w| w.s == ":" || w.s == "=");
+        let keyed = matches!((self.family, key), (Rust, "fn") | (Go | Swift, "func") | (Java, "fun" | "def") | (Script | Php, "function"))
+            && !h.get(1).is_some_and(|w| w.s == ":" || w.s == "=");
         if keyed {
             let mut i = 1;
             if self.family == Java && h.get(1).is_some_and(|w| w.s == "<") {
@@ -1002,7 +1193,9 @@ impl<'a> Reader<'a> {
                 i += 1;
             }
             let start = i;
-            while h.get(i).is_some_and(|w| !matches!(w.s, "(" | "[" | ":" | "=" | "<" | "->" | PAIR) || i == start && self.family == Swift && w.s != "(") {
+            while h.get(i).is_some_and(|w| {
+                !matches!(w.s, "(" | "[" | ":" | "=" | "<" | "->" | PAIR) || i == start && self.family == Swift && w.s != "("
+            }) {
                 i += 1;
             }
             if i == start {
@@ -1045,13 +1238,16 @@ impl<'a> Reader<'a> {
         }
         let (name, args) = self.call(h)?;
         let last = h[name.end - 1].s;
-        if CONTROL.contains(&last) && (self.family != Script || place == Place::Top) || matches!(last, "get" | "set" | "init") && self.breaks && self.family == Java {
+        if CONTROL.contains(&last) && (self.family != Script || place == Place::Top)
+            || matches!(last, "get" | "set" | "init") && self.breaks && self.family == Java
+        {
             return None;
         }
         // Without a type in front it may be a call: `RUN(x);`
         if name.start == 0 && !brace && !matches!(self.family, Script | Go | Swift) && h[0].s != "operator" {
             let owner = self.bodies.last().unwrap().owner.map_or("", |p| self.out[p].name.as_str());
-            let made = place == Place::Type && (h[0].s == "~" || last == owner.split('<').next().unwrap_or("") || h.get(args.end).is_some_and(|w| w.s == "=>"));
+            let made = place == Place::Type
+                && (h[0].s == "~" || last == owner.split('<').next().unwrap_or("") || h.get(args.end).is_some_and(|w| w.s == "=>"));
             if !made {
                 return None;
             }
@@ -1107,7 +1303,9 @@ impl<'a> Reader<'a> {
         let h = if h.first().is_some_and(|w| w.s == "async") { &h[1..] } else { h };
         match h.first() {
             Some(w) if w.s == "function" => true,
-            Some(w) if w.s == "(" || w.s == "<" || w.is == Is::Name => find(h, &["=>"]).is_some_and(|k| w.s != "new" && (w.is != Is::Name || k == 1)),
+            Some(w) if w.s == "(" || w.s == "<" || w.is == Is::Name => {
+                find(h, &["=>"]).is_some_and(|k| w.s != "new" && (w.is != Is::Name || k == 1))
+            }
             _ => false,
         }
     }
@@ -1138,19 +1336,23 @@ impl<'a> Reader<'a> {
                 _ => one("import", text(rest)),
             };
         }
-        if matches!(key, "package" | "return" | "goto" | "friend" | "using" | "use" | "import" | "case" | "throw") && rest.first().is_some_and(|w| w.is != Is::Mark) {
+        if matches!(key, "package" | "return" | "goto" | "friend" | "using" | "use" | "import" | "case" | "throw")
+            && rest.first().is_some_and(|w| w.is != Is::Mark)
+        {
             return Vec::new();
         }
-        if place != Place::Code || self.family != Java {
-            if let Some((found, _)) = self.a_type(h, false, lead) {
-                return vec![found];
-            }
+        if (place != Place::Code || self.family != Java)
+            && let Some((found, _)) = self.a_type(h, false, lead)
+        {
+            return vec![found];
         }
         if self.family == C && key == "typedef" {
-            if let Some((name, _)) = self.call(rest) {
-                if name.start > 0 && value.is_none() && !rest[name.end..].iter().any(|w| w.s == "*") {
-                    return one("typedef", text(&rest[name]));
-                }
+            if let Some((name, _)) = self.call(rest)
+                && name.start > 0
+                && value.is_none()
+                && !rest[name.end..].iter().any(|w| w.s == "*")
+            {
+                return one("typedef", text(&rest[name]));
             }
             return self.variables(rest, "typedef");
         }
@@ -1201,14 +1403,19 @@ impl<'a> Reader<'a> {
                 let ends = |w: Option<&Word>| w.is_none_or(|w| matches!(w.s, "=" | ","));
                 let first = h.iter().position(|w| w.s.starts_with('$')).unwrap_or(h.len());
                 let begins = |k: usize| k == first || h[k - 1].s == ",";
-                (first..h.len()).filter(|k| h[*k].s.starts_with('$') && begins(*k) && ends(h.get(k + 1))).map(|k| (what, h[k].s.to_string())).collect()
+                (first..h.len())
+                    .filter(|k| h[*k].s.starts_with('$') && begins(*k) && ends(h.get(k + 1)))
+                    .map(|k| (what, h[k].s.to_string()))
+                    .collect()
             }
             Rust if place == Place::Type && h.get(1).is_some_and(|w| w.s == ":") => one(what, first.s.to_string()),
             Go if place == Place::Type => {
                 // `a, b int`, or a type alone, which lends its name
                 let end = chain(h, 0);
                 match h.get(end) {
-                    None | Some(Word { is: Is::Text, .. }) => h[..end.max(1)].iter().rfind(|w| w.is == Is::Name).map_or(Vec::new(), |w| one(what, w.s.to_string())),
+                    None | Some(Word { is: Is::Text, .. }) => {
+                        h[..end.max(1)].iter().rfind(|w| w.is == Is::Name).map_or(Vec::new(), |w| one(what, w.s.to_string()))
+                    }
                     _ if first.s == "*" => one(what, text(&h[1..chain(h, 1)])),
                     _ => self.names(h, what),
                 }
@@ -1369,7 +1576,10 @@ namespace A.B {
             ]
         );
         let s = "namespace A;\nusing X;\nclass B\n{\n#if A\n  void F() {\n#else\n  void G() {\n#endif\n  }\n  int a;\n}\nvar x = 1;\nConsole.WriteLine(\"{\");\nif (a) { }";
-        assert_eq!(list("C#", s), ["namespace A 1-15", ".import X 2-2", ".class B 3-12", "..method F() 6-10", "..field a 11-11", ".variable x 13-13"]);
+        assert_eq!(
+            list("C#", s),
+            ["namespace A 1-15", ".import X 2-2", ".class B 3-12", "..method F() 6-10", "..field a 11-11", ".variable x 13-13"]
+        );
     }
 
     #[test]
@@ -1459,7 +1669,10 @@ int number(1'000'000);"#;
         );
         let q = "QT_BEGIN_NAMESPACE\nDECLARE (a, b)\nclass API Box : public A\n{\n    Q_OBJECT\n    Q_PROPERTY(int a READ a)\npublic:\n    Box(int a);\nQ_SIGNALS:\n    void done();\n};\nQT_END_NAMESPACE";
         assert_eq!(list("C / C++", q), ["class Box 1-11", ".method Box(int a) 8-8", ".method done() 10-10"]);
-        assert_eq!(list("C / C++", "@implementation A\n- (void)go:(int)a by:(int)b {\n}\n+ (id)make { }\n@end"), ["method - go:by: 2-3", "method + make 4-4"]);
+        assert_eq!(
+            list("C / C++", "@implementation A\n- (void)go:(int)a by:(int)b {\n}\n+ (id)make { }\n@end"),
+            ["method - go:by: 2-3", "method + make 4-4"]
+        );
     }
 
     #[test]
@@ -1710,16 +1923,68 @@ fn main() { match a { B { c } => { } _ => {} } }"#;
     /// Whatever is typed in the middle of the work must never stop it.
     #[test]
     fn broken_code() {
-        let bits = ["{", "}", "(", ")", "[", "]", "<", ">", ";", ",", ":", "=", "=>", "class", "struct", "A", "b", "operator", "~", "::", ".", "\n", "\"", "/*", "*/", "#if", "#else", "@", "func", "function", "fn", "type", "import", "namespace", "record", "enum", "-", "*", "this", "event", "const", "typedef", "delegate", "impl", "extension", "End Sub", "Sub", "Property", "<a", "</a>", "'", "?", "!"];
-        let mut seed = 9u64;
-        let mut rnd = |n: usize| {
-            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-            (seed >> 33) as usize % n
-        };
+        let bits = [
+            "{",
+            "}",
+            "(",
+            ")",
+            "[",
+            "]",
+            "<",
+            ">",
+            ";",
+            ",",
+            ":",
+            "=",
+            "=>",
+            "class",
+            "struct",
+            "A",
+            "b",
+            "operator",
+            "~",
+            "::",
+            ".",
+            "\n",
+            "\"",
+            "/*",
+            "*/",
+            "#if",
+            "#else",
+            "@",
+            "func",
+            "function",
+            "fn",
+            "type",
+            "import",
+            "namespace",
+            "record",
+            "enum",
+            "-",
+            "*",
+            "this",
+            "event",
+            "const",
+            "typedef",
+            "delegate",
+            "impl",
+            "extension",
+            "End Sub",
+            "Sub",
+            "Property",
+            "<a",
+            "</a>",
+            "'",
+            "?",
+            "!",
+        ];
+        let mut rnd = crate::testing::random(9);
         for _ in 0..1500 {
             let s: String = (0..rnd(40)).map(|_| format!("{}{}", bits[rnd(bits.len())], ["", " "][rnd(2)])).collect();
             let lines = s.split('\n').count();
-            for lang in ["C#", "C / C++", "Go", "Java", "JavaScript", "PHP", "Rust", "Swift", "CSS", "Visual Basic", "Pascal", "Python", "HTML"] {
+            for lang in
+                ["C#", "C / C++", "Go", "Java", "JavaScript", "PHP", "Rust", "Swift", "CSS", "Visual Basic", "Pascal", "Python", "HTML"]
+            {
                 for p in super::super::tests::read(lang, &s) {
                     assert!(p.lines.start < p.lines.end && p.lines.end <= lines, "{lang} {p:?}\n{s}");
                 }

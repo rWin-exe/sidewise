@@ -1,10 +1,24 @@
 //! Uses the whole program the way a person does: with a mouse and a keyboard
 //! that exist only inside the test, and in files of the test's own.
 use super::*;
-use crate::disk::tests::{folder, put, read};
 use crate::picker::{ANSWERS, ASKED};
 use crate::robot::Robot;
-use eframe::egui::{DroppedFile, RawInput, ViewportEvent, ViewportId};
+use crate::testing::{folder, native, put, random, read};
+use eframe::egui::{self, OutputCommand, RawInput, ViewportEvent, ViewportId};
+
+/// A file that is let go over the window.
+#[derive(Debug)]
+struct Dropped(PathBuf);
+
+impl egui::DroppedFile for Dropped {
+    fn path(&self) -> &Path {
+        &self.0
+    }
+
+    fn bytes(&self) -> Result<Vec<u8>, String> {
+        std::fs::read(&self.0).map_err(|e| e.to_string())
+    }
+}
 
 /// A window without a screen.
 struct Desk {
@@ -22,6 +36,8 @@ struct Desk {
     /// Happens in the next frame.
     drop: Vec<PathBuf>,
     close: bool,
+    /// What a screen reader was told about the last frame.
+    nodes: Vec<(egui::accesskit::NodeId, egui::accesskit::Node)>,
 }
 
 impl Desk {
@@ -32,7 +48,7 @@ impl Desk {
         theme::begin(&ctx);
         let mut d = Desk {
             ctx,
-            app: App::new(Settings::default()),
+            app: App::new(Kept::at(None)),
             robot: Robot::default(),
             time: 0.0,
             size: [1280.0, 800.0],
@@ -42,6 +58,7 @@ impl Desk {
             paste: false,
             drop: vec![],
             close: false,
+            nodes: vec![],
         };
         d.settle();
         d
@@ -81,16 +98,19 @@ impl Desk {
             input.viewports.get_mut(&ViewportId::ROOT).unwrap().events.push(ViewportEvent::Close);
         }
         if std::mem::take(&mut self.paste) {
-            input.events.push(Event::Paste(self.robot.clipboard.clone()));
+            input.events.push(Input::Paste(self.robot.clipboard.clone()));
         }
-        input.dropped_files = self.drop.drain(..).map(|p| DroppedFile { path: Some(p), ..Default::default() }).collect();
+        input.dropped_files = self.drop.drain(..).map(|p| std::sync::Arc::new(Dropped(p)) as egui::DroppedFileHandle).collect();
         self.robot.play(&mut input);
         self.time += 1.0 / 60.0;
         let app = &mut self.app;
-        let out = self.ctx.run(input, |ctx| app.frame(ctx));
-        if !out.platform_output.copied_text.is_empty() {
-            self.copied = out.platform_output.copied_text;
-            self.robot.clipboard = self.copied.clone();
+        let out = crate::testing::draw(&self.ctx, input, |ui| app.frame(ui));
+        self.nodes = out.platform_output.accesskit_update.map_or(vec![], |u| u.nodes);
+        for c in out.platform_output.commands {
+            if let OutputCommand::CopyText(text) = c {
+                self.copied.clone_from(&text);
+                self.robot.clipboard = text;
+            }
         }
         for c in &out.viewport_output[&ViewportId::ROOT].commands {
             match c {
@@ -144,12 +164,27 @@ impl Desk {
         spots::find(name).is_some()
     }
 
+    /// Things to click or type into that a screen reader has no words for.
+    fn nameless(&mut self) -> Vec<String> {
+        use egui::accesskit::{Action, Node, Role};
+        self.ctx.enable_accesskit();
+        self.frame();
+        self.frame();
+        self.ctx.disable_accesskit();
+        let nodes = &self.nodes;
+        // The scroll bars of the library say what they are by their role.
+        let said = |n: &Node| n.role() == Role::ScrollBar || [n.label(), n.value()].iter().flatten().any(|t| !t.trim().is_empty());
+        let use_of = |n: &Node| n.supports_action(Action::Click) || n.supports_action(Action::Focus);
+        let odd = nodes.iter().filter(|(_, n)| use_of(n) && !said(n));
+        odd.map(|(id, n)| format!("{:?} {id:?} at {:?}", n.role(), n.bounds())).collect()
+    }
+
     fn message(&self) -> &str {
-        self.app.toast.as_ref().map_or("", |t| &t.0)
+        self.app.toast.as_ref().map_or("", |t| &t.0.text)
     }
 
     fn tabs(&self) -> Vec<String> {
-        self.app.tabs.iter().map(View::title).collect()
+        self.app.tabs.iter().map(|t| t.title()).collect()
     }
 }
 
@@ -176,6 +211,23 @@ fn the_start_page_leads_everywhere() {
     assert!(!d.app.home && d.tabs().len() == 1);
 }
 
+/// As it happens when the graphics card stops.
+#[test]
+fn another_window_goes_on_with_the_same() {
+    let (mut d, _) = Desk::files(&["one\ntwo", "one\n2"]);
+    d.go("type new");
+    let title = std::mem::take(&mut d.title);
+    d.ctx = Context::default();
+    theme::begin(&d.ctx);
+    d.app.move_over();
+    d.go("type er ");
+    // The cursor is where it was: at the first difference.
+    assert_eq!((d.text(0).as_str(), d.title == title), ("one\nnewer two", true));
+    assert!(d.message().contains("opened again"));
+    d.go("key Ctrl+Z; key Ctrl+Z");
+    assert_eq!(d.text(0), "one\ntwo");
+}
+
 #[test]
 fn typing_and_saving() {
     let (mut d, f) = Desk::files(&["one\ntwo\n", "one\ntwo\n"]);
@@ -193,6 +245,12 @@ fn typing_and_saving() {
     d.go("key Ctrl+N; click text 0; type hello; key Ctrl+S");
     assert_eq!((read(&new).as_str(), d.view().panes[0].name().as_str()), ("hello", "fresh.txt"));
     assert_eq!(ASKED.with(|a| a.borrow().last().unwrap().title), "Save as");
+    // Both sides are new: one question after the other.
+    let (one, two) = (f[0].with_file_name("new one.txt"), f[0].with_file_name("new two.txt"));
+    d.next_answer(Some(&one));
+    d.next_answer(Some(&two));
+    d.go("key Ctrl+N; click text 0; type first; click text 1; type second; key Ctrl+Shift+S");
+    assert_eq!((read(&one).as_str(), read(&two).as_str(), d.view().dirty()), ("first", "second", false));
 }
 
 #[test]
@@ -299,6 +357,8 @@ fn files_changed_elsewhere_are_noticed() {
 fn merging_three_files() {
     let (mut d, f) = Desk::files(&["A\nb\nc\nd\nE1\n", "a\nb\nc\nd\ne\n", "a\nb\nC\nd\nE2\n"]);
     assert_eq!(d.view().regions.len(), 3);
+    d.go("click text 0; click tool AutoMerge; key Ctrl+Z");
+    assert_eq!(d.text(1), "a\nb\nc\nd\ne\n", "the keys belong to the merged text now");
     d.go("click tool AutoMerge");
     assert_eq!(d.text(1), "A\nb\nC\nd\ne\n");
     assert!(d.view().regions[d.view().active.unwrap()].conflict && d.message().contains("1 conflict"));
@@ -360,6 +420,36 @@ fn merging_for_another_program() {
 }
 
 #[test]
+fn a_merge_is_not_accepted_by_accident() {
+    // Nothing was merged: accepting now would lose the work of both.
+    let (mut d, to) = merge_desk();
+    d.go("click Accept the result");
+    assert!(d.sees("Accept anyway") && !d.ended && read(&to) == "<<<<<<<");
+    d.go("key Escape");
+    assert!(!d.sees("Accept anyway") && !d.ended && d.app.code == 1);
+    d.go("click Accept the result; key Enter");
+    assert_eq!((read(&to).as_str(), d.app.code, d.ended), ("A\nb\nc\nd\nE\n", 0, true));
+
+    // Whoever means it can do it, also while the original is shown.
+    let (mut d, to) = merge_desk();
+    d.go("click Show the original; click Accept the result; click Accept anyway");
+    assert_eq!((read(&to).as_str(), d.app.code, d.ended), ("a\nb\nc\nd\ne\n", 0, true));
+}
+
+#[test]
+fn a_merge_survives_reading_again() {
+    let (mut d, to) = merge_desk();
+    d.go("key F5");
+    assert_eq!(d.text(1), "a\nb\nc\nd\ne\n", "the marks of Git are not the original");
+    d.go("click tool AutoMerge");
+    put(to.clone(), "written by somebody else");
+    std::thread::sleep(Duration::from_millis(1000));
+    d.settle();
+    // It is told, but nothing is thrown away.
+    assert!(d.text(1) == "A\nb\nc\nd\nE\n" && d.sees("Keep my version"));
+}
+
+#[test]
 fn finding_and_replacing() {
     let (mut d, _) = Desk::files(&["cat dog cat\nCat bird\ncat", "x"]);
     d.go("click line 0 1 @ 0 5; key Ctrl+F; type cat; key Enter; key Enter");
@@ -384,9 +474,12 @@ fn shortcuts_with_two_keys() {
     d.go("key Ctrl+E; key Ctrl+S");
     assert!(d.app.st.show_spaces);
     d.go("key Ctrl+E");
-    assert_eq!(d.message(), "Ctrl+E was pressed. Now press S or W.");
+    assert_eq!(d.message().replace("Cmd", "Ctrl"), "Ctrl+E was pressed. Now press S or W.");
     d.go("key X");
     assert!(d.message().contains("means nothing here") && d.text(0) == "one");
+    d.go("key Ctrl+E; click line 0 1 @ 0 5; type s");
+    assert!(d.message().is_empty() && d.text(0) == "sone");
+    d.go("key Ctrl+Z");
     d.next_answer(Some(&f[1]));
     d.go("key Ctrl+O; key 1");
     assert_eq!((d.text(0).as_str(), d.view().focus), ("two", 0));
@@ -401,7 +494,7 @@ fn options_count_after_ok() {
     d.go("key Ctrl+Comma; click page Comparing; click Ignore upper and lower case; key Escape");
     assert!(!d.app.st.rules.ignore_case && d.app.options.is_none());
     d.go("click menu Tools; click Options…; click page Comparing; click Ignore upper and lower case; click page General; click Dark; click OK");
-    assert!(d.app.st.rules.ignore_case && d.ctx.style().visuals.dark_mode);
+    assert!(d.app.st.rules.ignore_case && d.ctx.global_style().visuals.dark_mode);
     assert_eq!(d.view().status().text, "No differences");
     d.go("key Ctrl+Comma; click page Comparing; click Standard values for this page; key Enter");
     assert!(!d.app.st.rules.ignore_case && d.app.st.look == crate::settings::Look::Dark);
@@ -441,8 +534,11 @@ fn changing_folders() {
     // Renaming proposes the name without its ending.
     d.go("click 0 same.txt; key F2; type equal; key Enter");
     assert!(l.join("equal.txt").exists() && r.join("equal.txt").exists() && !l.join("same.txt").exists());
-    d.go("click 0 equal.txt; key F2; key Ctrl+A; type sub; click Rename it on both sides; key Enter");
-    assert!(d.message().contains("already exists") && l.join("equal.txt").exists());
+    d.go("click 0 equal.txt; key F2; key Ctrl+A; type sub; key Enter; wait 2");
+    assert!(d.sees("what is wrong") && l.join("equal.txt").exists());
+    // The dialog stays, so that the name can be corrected at once.
+    d.go("key Ctrl+A; type better.txt; click Rename it on both sides; key Enter");
+    assert!(l.join("better.txt").exists() && r.join("equal.txt").exists());
     d.go("click 0 sub; click menu Edit; click New folder…; type inner; click Create it on both sides; key Enter");
     assert!(l.join("sub/inner").is_dir() && r.join("sub/inner").is_dir());
     d.go("click 1 gone.txt; key Delete; wait 3; key Escape");
@@ -523,7 +619,7 @@ fn comparisons_can_be_saved_and_opened() {
     let report = l.with_file_name("report.html");
     d.next_answer(Some(&report));
     d.go("click menu File; click Save a report…");
-    assert!(read(report).contains("sub/edit.txt"));
+    assert!(read(report).contains(&native("sub/edit.txt")));
 }
 
 #[test]
@@ -599,6 +695,28 @@ fn help_and_paths() {
 }
 
 #[test]
+fn what_is_missing_is_called_by_its_name() {
+    let (mut d, l, r) = Desk::folders();
+    let gone = r.with_file_name("nowhere");
+    // It was given in the place of a folder, so nothing is looked up inside of one.
+    d.app.open(&[l.clone(), gone.clone()]);
+    d.settle();
+    assert_eq!((d.message(), d.tabs().len()), (format!("There is no file or folder “{}”.", gone.display()).as_str(), 1));
+    // A file and a folder still mean the file of the same name in there.
+    d.app.open(&[l.join("same.txt"), r.clone()]);
+    d.settle();
+    assert_eq!((d.tabs().len(), d.text(1).as_str()), (2, "same"));
+    d.go("key Ctrl+W");
+    std::fs::rename(&r, &gone).unwrap();
+    d.go("key F5");
+    let Some(View::Folders(v)) = d.app.front() else { panic!("no folders are in front") };
+    assert_eq!(v.failed.as_deref(), Some(format!("The folder does not exist: {}", r.display()).as_str()));
+    std::fs::rename(&gone, &r).unwrap();
+    d.go("key F5");
+    assert!(d.sees("0 same.txt"));
+}
+
+#[test]
 fn the_structure_leads_to_its_parts() {
     let code = "class A\n{\n    void One()\n    {\n        x();\n    }\n}\n";
     let more = code.replace("x();", "y();").replace("    }\n}\n", "    }\n    void Two()\n    {\n    }\n}\n");
@@ -669,12 +787,7 @@ fn moving_through_a_long_text() {
 
 /// Presses keys and buttons at random; nothing may ever break.
 fn play_wildly(d: &mut Desk, seed: u64, steps: usize) {
-    println!("--- seed {seed}");
-    let mut s = seed;
-    let mut rnd = move |n: usize| {
-        s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-        (s >> 33) as usize % n
-    };
+    let mut rnd = random(seed);
     let keys = "ArrowUp ArrowDown ArrowLeft ArrowRight Home End PageUp PageDown Enter Tab Backspace Delete A B C D E F G H L M N P R S T V X Y Z 1 2 3 F1 F2 F3 F5 F6 Escape Equals Minus 0 Comma Slash";
     let keys: Vec<&str> = keys.split(' ').collect();
     for n in 0..steps {
@@ -690,7 +803,6 @@ fn play_wildly(d: &mut Desk, seed: u64, steps: usize) {
             10 => format!("move {x} {y}; wheel {} {}", rnd(400) as i32 - 200, rnd(1500) as i32 - 700),
             _ => format!("wait {}", rnd(4)),
         };
-        // Only shown when something breaks.
         println!("{n}: {step}");
         d.robot.plan(&step);
         while !d.robot.done() {
@@ -702,6 +814,8 @@ fn play_wildly(d: &mut Desk, seed: u64, steps: usize) {
         }
         if n % 40 == 0 {
             d.settle();
+            let odd = d.nameless();
+            assert!(odd.is_empty(), "without a name: {odd:?}");
         }
     }
     d.settle();
@@ -726,25 +840,29 @@ fn wild_folders(seed: u64) {
 }
 
 /// A few rounds each time, or those the variable ROUNDS names, such as 10-50.
-fn rounds() -> std::ops::Range<u64> {
+fn each_round(play: impl Fn(u64)) {
     let var = std::env::var("ROUNDS").unwrap_or_default();
     let named = var.split_once('-').and_then(|(a, b)| Some(a.parse().ok()?..b.parse().ok()?));
-    named.unwrap_or(0..3)
+    for n in named.unwrap_or(0..3) {
+        // Only shown when something breaks: how to see it again.
+        println!("--- ROUNDS={n}-{}", n + 1);
+        play(n);
+    }
 }
 
 #[test]
 fn nothing_breaks_with_two_files() {
-    rounds().for_each(|n| wild_files(n * 2));
+    each_round(|n| wild_files(n * 2));
 }
 
 #[test]
 fn nothing_breaks_with_three_files() {
-    rounds().for_each(|n| wild_files(n * 2 + 1));
+    each_round(|n| wild_files(n * 2 + 1));
 }
 
 #[test]
 fn nothing_breaks_with_folders() {
-    rounds().for_each(wild_folders);
+    each_round(wild_folders);
 }
 
 #[test]
@@ -757,4 +875,34 @@ fn small_windows_work_too() {
             d.go(key).go("key Escape");
         }
     }
+}
+
+/// Whoever can't see the window hears what there is to use.
+#[test]
+fn everything_has_a_name() {
+    let mut all = vec![];
+    let mut look = |d: &mut Desk, what: &str| all.extend(d.nameless().into_iter().map(|n| format!("{what}: {n}")));
+    let (mut d, _) = Desk::files(&["A\nb\nc\nd\ne\n", "a\nb\nc\nd\ne\n", "a\nb\nc\nd\nE\n"]);
+    look(&mut d, "three files");
+    d.go("click New comparison");
+    look(&mut d, "start page");
+    let (mut d, _) = Desk::files(&["class A { void one() {} }\nb", "class A { void two() {} }\nc"]);
+    look(&mut d, "two files");
+    d.go("key Ctrl+H; type b; click tool Outline");
+    look(&mut d, "finding and structure");
+    for page in ["General", "Text", "Comparing", "Colors", "Folders", "Filters"] {
+        d.go(&format!("key Escape; key Ctrl+Comma; click page {page}"));
+        look(&mut d, page);
+    }
+    d.go("key Escape; key F1");
+    look(&mut d, "shortcuts");
+    let dialog = |(_, n): &&(_, egui::accesskit::Node)| n.role() == egui::accesskit::Role::Dialog;
+    assert_eq!(d.nodes.iter().find(dialog).and_then(|(_, n)| n.label()), Some("Shortcuts"));
+    let (mut d, ..) = Desk::folders();
+    look(&mut d, "folders");
+    d.go("key Ctrl+F; type a");
+    look(&mut d, "finding in folders");
+    d.go("key Escape; click menu View");
+    look(&mut d, "menu");
+    assert!(all.is_empty(), "{} without a name:\n{}", all.len(), all.join("\n"));
 }

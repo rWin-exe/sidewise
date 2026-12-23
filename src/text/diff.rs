@@ -2,7 +2,7 @@
 //!
 //! Equal lines are matched first. Inside a changed block, similar lines are then
 //! paired by a cost table, and each pair is compared piece by piece.
-use super::runs::{match_runs, Effort, Run, MAX_COMPARE_AREA};
+use super::runs::{Effort, MAX_COMPARE_AREA, Run, match_runs};
 use super::syntax::{Span, Tok};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -15,11 +15,22 @@ const MAX_SLIDE: usize = 200;
 /// Fewest words that make a block count as moved.
 const MIN_MOVED: usize = 6;
 
+/// What a newer text did to an older one. Of two texts the right one is newer.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
-    Modified,
-    OnlyLeft,
-    OnlyRight,
+    Changed,
+    New,
+    Missing,
+}
+
+impl Kind {
+    pub fn of(old: &Range<usize>, new: &Range<usize>) -> Kind {
+        match (old.is_empty(), new.is_empty()) {
+            (true, _) => Kind::New,
+            (_, true) => Kind::Missing,
+            _ => Kind::Changed,
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -328,12 +339,25 @@ fn pair_lines(a: &[Weighed], b: &[Weighed], effort: &Effort) -> Vec<(usize, usiz
     out
 }
 
+/// Compares two texts to be read: changes with nothing but blank lines between
+/// them count as one.
 pub fn compare(a: Side, b: Side, rules: &Rules, effort: &mut Effort) -> Diff {
+    compare_by(a, b, rules, effort, |k| !k.blank)
+}
+
+/// Compares two texts to be merged: every change stands for itself, because the
+/// one below the blank line may be somebody else's.
+pub fn compare_to_merge(a: Side, b: Side, rules: &Rules, effort: &mut Effort) -> Diff {
+    compare_by(a, b, rules, effort, |_| true)
+}
+
+/// `parts` tells which lines can keep two changes apart when they are equal.
+fn compare_by(a: Side, b: Side, rules: &Rules, effort: &mut Effort, parts: impl Fn(&Key) -> bool) -> Diff {
     let keys = |s: &Side| -> Vec<Key> { s.lines.iter().enumerate().map(|(i, l)| key(l, s.spans_at(i), rules)).collect() };
     let (ka, kb) = (keys(&a), keys(&b));
     let ha: Vec<u64> = ka.iter().map(|k| k.hash).collect();
     let hb: Vec<u64> = kb.iter().map(|k| k.hash).collect();
-    let strong: Vec<bool> = ka.iter().map(|k| !k.blank).collect();
+    let strong: Vec<bool> = ka.iter().map(parts).collect();
     let mut runs = match_runs(&ha, &hb, &strong, effort);
     runs.push((ha.len(), hb.len(), 0));
     slide(&mut runs, &ha, &hb, a.lines, b.lines);
@@ -343,15 +367,9 @@ pub fn compare(a: Side, b: Side, rules: &Rules, effort: &mut Effort) -> Diff {
     for (i, j, k) in runs {
         if i > pa || j > pb {
             let (ra, rb) = (pa..i, pb..j);
-            let kind = if ra.is_empty() {
-                Kind::OnlyRight
-            } else if rb.is_empty() {
-                Kind::OnlyLeft
-            } else {
-                Kind::Modified
-            };
+            let kind = Kind::of(&ra, &rb);
             let ignored = is_ignored((&a, &ka, &ra), (&b, &kb, &rb), rules);
-            if kind == Kind::Modified && !ignored {
+            if kind == Kind::Changed && !ignored {
                 out.pair((&a, &ra), (&b, &rb), rules, effort);
             }
             out.blocks.push(Block { kind, a: ra, b: rb, ignored, moved: false });
@@ -372,7 +390,8 @@ impl Diff {
         let table = rules.similar_lines && n * m > 1 && n.max(m) <= MAX_COMPARE_AREA && n * m <= effort.pairs;
         let pairs: Vec<(usize, usize)> = if table {
             effort.pairs -= n * m;
-            let list = |s: &Side, r: &Range<usize>| -> Vec<Weighed> { r.clone().map(|l| weigh(&s.lines[l], s.spans_at(l), rules)).collect() };
+            let list =
+                |s: &Side, r: &Range<usize>| -> Vec<Weighed> { r.clone().map(|l| weigh(&s.lines[l], s.spans_at(l), rules)).collect() };
             pair_lines(&list(a, ra), &list(b, rb), effort)
         } else {
             (0..n.min(m)).map(|x| (x, x)).collect()
@@ -399,7 +418,6 @@ impl Diff {
             }
         }
     }
-
 }
 
 /// A line without the space around its text.
@@ -464,9 +482,13 @@ fn slide(runs: &mut Vec<Run>, ha: &[u64], hb: &[u64], ta: &[String], tb: &[Strin
             (true, false) => (hb, tb, b),
             _ => continue,
         };
-        // Runs keep one line at least, or two blocks would become one.
-        let up = (1..p.2.min(MAX_SLIDE)).take_while(|d| h[r.start - d] == h[r.end - d]).count() as isize;
-        let down = (0..q.2.saturating_sub(1).min(MAX_SLIDE)).take_while(|d| h[r.start + d] == h[r.end + d]).count() as isize;
+        // Runs keep one line at least, or two blocks would become one. Only the
+        // ends of the text have no other block behind them. The same change must
+        // not end up in two places when texts with other changes are compared.
+        let above = p.2 - (p.2 > 0 && (p.0, p.1) != (0, 0)) as usize;
+        let below = q.2 - (q.2 > 0 && (q.0 + q.2, q.1 + q.2) != (ha.len(), hb.len())) as usize;
+        let up = (1..=above.min(MAX_SLIDE)).take_while(|d| h[r.start - d] == h[r.end - d]).count() as isize;
+        let down = (0..below.min(MAX_SLIDE)).take_while(|d| h[r.start + d] == h[r.end + d]).count() as isize;
         let indent = |at: usize| t[at..].iter().take(20).find(|s| !s.trim_start().is_empty()).map_or(0, |s| s.len() - s.trim_start().len());
         let at = |base: usize, d: isize| (base as isize + d) as usize;
         let best = (-up..=down).min_by_key(|d| (indent(at(r.start, *d)) + indent(at(r.end, *d)), -d)).unwrap_or(0);
@@ -503,7 +525,7 @@ fn find_moved(blocks: &mut [Block], a: &Side, b: &Side, rules: &Rules) {
         (words >= MIN_MOVED).then_some(h)
     };
     let mut left: HashMap<u64, usize> = HashMap::new();
-    for (i, k) in blocks.iter().enumerate().filter(|(_, k)| k.kind == Kind::OnlyLeft && !k.ignored) {
+    for (i, k) in blocks.iter().enumerate().filter(|(_, k)| k.kind == Kind::Missing && !k.ignored) {
         if let Some(h) = key(a, &k.a) {
             left.insert(h, i);
         }
@@ -512,11 +534,12 @@ fn find_moved(blocks: &mut [Block], a: &Side, b: &Side, rules: &Rules) {
         return;
     }
     for j in 0..blocks.len() {
-        if blocks[j].kind == Kind::OnlyRight && !blocks[j].ignored {
-            if let Some(i) = key(b, &blocks[j].b).and_then(|k| left.remove(&k)) {
-                blocks[i].moved = true;
-                blocks[j].moved = true;
-            }
+        if blocks[j].kind == Kind::New
+            && !blocks[j].ignored
+            && let Some(i) = key(b, &blocks[j].b).and_then(|k| left.remove(&k))
+        {
+            blocks[i].moved = true;
+            blocks[j].moved = true;
         }
     }
 }
@@ -525,22 +548,43 @@ fn find_moved(blocks: &mut [Block], a: &Side, b: &Side, rules: &Rules) {
 #[derive(Clone, Debug)]
 pub struct Region {
     pub r: [Range<usize>; 3],
-    pub kind: Kind,
     /// Which outer side differs from the middle (three texts only).
     pub changed: [bool; 2],
     pub conflict: bool,
     pub ignored: bool,
     pub moved: bool,
+    /// The merged text in the middle doesn't hold this change yet (three texts
+    /// only).
+    pub open: bool,
+}
+
+impl Region {
+    /// What happened between a pair of sides: 0 for the first two, 1 for the
+    /// last two of three texts.
+    ///
+    /// With three texts the outer ones are newer than the original in the middle.
+    /// Once their change was merged, or decided against, it is the other way
+    /// round: now the middle has something the outer side doesn't know.
+    pub fn kind(&self, pair: usize, three: bool) -> Kind {
+        let (mid, outer) = (&self.r[1], &self.r[pair * 2]);
+        if three && self.open { Kind::of(mid, outer) } else { Kind::of(outer, mid) }
+    }
+}
+
+/// Whether two ranges have something in common. An empty one stands between two
+/// lines and meets everything that reaches this place.
+pub fn meets(a: &Range<usize>, b: &Range<usize>) -> bool {
+    if a.is_empty() || b.is_empty() { a.start <= b.end && b.start <= a.end } else { a.start < b.end && b.start < a.end }
 }
 
 pub fn regions2(d: &Diff) -> Vec<Region> {
     let region = |b: &Block| Region {
         r: [b.a.clone(), b.b.clone(), 0..0],
-        kind: b.kind,
         changed: [true, false],
         conflict: false,
         ignored: b.ignored,
         moved: b.moved,
+        open: true,
     };
     d.blocks.iter().map(region).collect()
 }
@@ -583,10 +627,10 @@ pub fn regions3(left: &Diff, right: &Diff, l: &[String], r: &[String]) -> Vec<Re
         let rc = rb[j0..j].iter().any(|b| !b.ignored);
         out.push(Region {
             conflict: lc && rc && l[lr.clone()] != r[rr.clone()],
-            kind: Kind::Modified,
             changed: [lc, rc],
             ignored: !lc && !rc,
             moved: false,
+            open: lc || rc,
             r: [lr, c, rr],
         });
     }
@@ -669,8 +713,8 @@ mod tests {
         let r = Rules::default();
         let d = cmp("a\nb\nc\nd", "a\nc\nx\nd", &r).d;
         assert_eq!(d.blocks.len(), 2);
-        assert_eq!((d.blocks[0].kind, d.blocks[0].a.clone()), (Kind::OnlyLeft, 1..2));
-        assert_eq!((d.blocks[1].kind, d.blocks[1].b.clone()), (Kind::OnlyRight, 2..3));
+        assert_eq!((d.blocks[0].kind, d.blocks[0].a.clone()), (Kind::Missing, 1..2));
+        assert_eq!((d.blocks[1].kind, d.blocks[1].b.clone()), (Kind::New, 2..3));
         assert!(cmp("a\nb", "a\nb", &r).d.blocks.is_empty());
         assert_eq!(cmp("", "x", &r).d.blocks.len(), 1);
     }
@@ -763,18 +807,19 @@ mod tests {
         assert!(g[0].conflict);
         assert_eq!((g[1].conflict, g[1].changed, g[1].r[0].clone()), (false, [false, true], 3..4));
         assert_eq!((g[2].conflict, g[2].changed), (false, [true, true]));
+        // What an outer text adds to the original is new, and what it lacks is missing.
+        let (l, c, x) = (v("a\nadded\nb\nc"), v("a\nb\nc"), v("a\nb"));
+        let mut g = regions3(&plain(&l, &c), &plain(&c, &x), &l, &x);
+        assert_eq!((g[0].kind(0, true), g[1].kind(1, true)), (Kind::New, Kind::Missing));
+        // Afterwards the merged text is the newer one.
+        g.iter_mut().for_each(|r| r.open = false);
+        assert_eq!((g[0].kind(0, true), g[1].kind(1, true)), (Kind::Missing, Kind::New));
     }
 
     /// Random files: everything outside the blocks must be equal, in order.
     #[test]
     fn random_files_line_up() {
-        let mut s = 12345u64;
-        let mut rnd = move |n: u64| {
-            s ^= s << 13;
-            s ^= s >> 7;
-            s ^= s << 17;
-            s % n
-        };
+        let mut rnd = crate::testing::random(12345);
         let check = |a: &[String], b: &[String]| {
             let d = plain(a, b);
             let (mut i, mut j) = (0, 0);
@@ -786,7 +831,7 @@ mod tests {
             d
         };
         for _ in 0..400 {
-            let mut make = || -> Vec<String> { (0..rnd(40)).map(|_| ["", "a b", "c", "d e f", "x"][rnd(5) as usize].to_string()).collect() };
+            let mut make = || -> Vec<String> { (0..rnd(40)).map(|_| ["", "a b", "c", "d e f", "x"][rnd(5)].to_string()).collect() };
             let (a, b, c) = (make(), make(), make());
             let (d1, d2) = (check(&a, &b), check(&b, &c));
             let (mut i, mut j, mut k) = (0, 0, 0);

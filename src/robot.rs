@@ -2,7 +2,7 @@
 //! them, and test builds also for pictures of menus and dialogs. The finished
 //! program doesn't contain any of this.
 use crate::widgets::spots;
-use eframe::egui::{pos2, Event, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2, RawInput};
+use eframe::egui::{Event, Key, Modifiers, MouseWheelSource, MouseWheelUnit, PointerButton, Pos2, RawInput, TouchPhase, pos2};
 use std::collections::VecDeque;
 
 #[derive(Default)]
@@ -14,6 +14,8 @@ pub struct Robot {
     ahead: f64,
     /// What Ctrl+V pastes.
     pub clipboard: String,
+    /// Takes the graphics card away from the window.
+    pub lose: bool,
 }
 
 impl Robot {
@@ -32,15 +34,15 @@ impl Robot {
         spots::tick();
         // A window for pictures never gets the keyboard, which only counts here.
         input.focused = true;
-        if self.frames.is_empty() {
-            if let Some(s) = self.steps.pop_front() {
-                self.ahead += 0.5;
-                self.expand(&s);
-            }
+        if self.frames.is_empty()
+            && let Some(s) = self.steps.pop_front()
+        {
+            self.ahead += 0.5;
+            self.expand(&s);
         }
         input.time = input.time.map(|t| t + self.ahead);
         if let Some((m, events)) = self.frames.pop_front() {
-            input.modifiers = m;
+            input.events.push(Event::ModifiersChanged(m));
             input.events.extend(events);
         }
     }
@@ -81,6 +83,11 @@ impl Robot {
                 }
                 frame(none, vec![]);
             }
+            "lose" => {
+                self.lose = true;
+                // The window needs some frames to close.
+                (0..4).for_each(|_| self.frames.push_back((none, vec![])));
+            }
             "move" => {
                 let at = Self::place(rest);
                 (0..3).for_each(|_| frame(none, vec![Event::PointerMoved(at)]));
@@ -97,7 +104,16 @@ impl Robot {
             }
             "wheel" => {
                 let delta = -Self::place(rest).to_vec2();
-                frame(none, vec![Event::MouseWheel { unit: MouseWheelUnit::Point, delta, modifiers: none }]);
+                frame(
+                    none,
+                    vec![Event::MouseWheel {
+                        unit: MouseWheelUnit::Point,
+                        delta,
+                        phase: TouchPhase::Move,
+                        source: MouseWheelSource::Wheel,
+                        modifiers: none,
+                    }],
+                );
                 (0..12).for_each(|_| frame(none, vec![]));
             }
             "key" => {
@@ -107,8 +123,8 @@ impl Robot {
                 while let Some(k) = keys.next() {
                     match k {
                         "Ctrl" => m = m | Modifiers::COMMAND | Modifiers::CTRL,
-                        "Shift" => m = m | Modifiers::SHIFT,
-                        "Alt" => m = m | Modifiers::ALT,
+                        "Shift" => m |= Modifiers::SHIFT,
+                        "Alt" => m |= Modifiers::ALT,
                         // "Ctrl++" ends with the key + itself.
                         "" if keys.peek().is_some() => {}
                         k => name = if k.is_empty() { "+" } else { k },

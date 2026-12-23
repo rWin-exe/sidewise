@@ -1,0 +1,229 @@
+# Builds the packages for all systems, installs each of them on a fresh computer and
+# starts it there. With a tag like v0.3.0 they go into the draft of a release, which
+# nobody sees before it gets published by hand.
+name: Packages
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+    # Counts for branches only: packages are tried whenever something about them changes,
+    # or about how the window opens.
+    paths: ["packaging/**", "Cargo.*", "build.rs", ".cargo/**", "src/window.rs", ".github/workflows/packages.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: packages-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type == 'branch' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST: "1.97.0"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  tests:
+    if: github.ref_type == 'tag'
+    uses: ./.github/workflows/tests.yml
+
+  # The texts that the licenses of all libraries ask for.
+  licenses:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - name: Compare the tag with the version of the program
+        if: github.ref_type == 'tag'
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          [ "$GITHUB_REF_NAME" = "v$version" ] || { echo "::error::The tag $GITHUB_REF_NAME doesn't fit version $version in Cargo.toml."; exit 1; }
+      - uses: actions/cache@v5
+        id: tool
+        with:
+          path: ~/.cargo/bin/cargo-about
+          key: cargo-about-0.9.3-${{ runner.os }}
+      - name: Install Rust
+        run: rustup toolchain install "$RUST" --profile minimal && rustup default "$RUST"
+      - if: steps.tool.outputs.cache-hit != 'true'
+        run: cargo install cargo-about --version 0.9.3 --features cli --locked
+      - run: packaging/licenses/collect.sh THIRD-PARTY.txt
+      - uses: actions/upload-artifact@v6
+        with: { name: licenses, path: THIRD-PARTY.txt, if-no-files-found: error }
+
+  linux:
+    needs: licenses
+    runs-on: ubuntu-latest
+    # The program runs on this system and on all newer ones, whatever GitHub uses.
+    container: debian:12
+    timeout-minutes: 30
+    steps:
+      - name: Install what is needed to build
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl gcc libc6-dev binutils squashfs-tools xz-utils
+          curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain "$RUST"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - uses: actions/checkout@v6
+      - run: cargo build --release --locked
+      - uses: actions/download-artifact@v7
+        with: { name: licenses }
+      - name: Fetch the starter of AppImages
+        run: |
+          curl -fsSL -o runtime https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64
+          echo "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d  runtime" | sha256sum -c
+      - run: packaging/linux/build.sh target/release/sidewise THIRD-PARTY.txt runtime packages
+      - uses: actions/upload-artifact@v6
+        with: { name: linux, path: packages, if-no-files-found: error }
+
+  linux-check:
+    needs: linux
+    strategy:
+      fail-fast: false
+      matrix:
+        system: ["debian:12", "ubuntu:22.04", "ubuntu:24.04", "ubuntu:26.04", "fedora:latest"]
+    runs-on: ubuntu-latest
+    container: ${{ matrix.system }}
+    timeout-minutes: 15
+    env:
+      XDG_RUNTIME_DIR: /tmp
+      LIBGL_ALWAYS_SOFTWARE: 1
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v7
+        with: { name: linux }
+      - name: Install the package
+        if: ${{ !startsWith(matrix.system, 'fedora') }}
+        run: |
+          apt-get update
+          # Without anything that is only recommended, so that a missing library shows.
+          apt-get install -y --no-install-recommends ./sidewise_*.deb
+          apt-get install -y --no-install-recommends git xvfb xauth libgl1-mesa-dri desktop-file-utils
+          desktop-file-validate /usr/share/applications/sidewise.desktop
+          echo "PROGRAM=sidewise" >> "$GITHUB_ENV"
+      - name: Take the AppImage
+        if: startsWith(matrix.system, 'fedora')
+        run: |
+          dnf install -y -q git xorg-x11-server-Xvfb xauth mesa-dri-drivers mesa-libEGL mesa-libGL libxkbcommon-x11 libXcursor libXi libX11-xcb
+          chmod +x ./*.AppImage
+          # Containers can't mount the files in it.
+          echo "APPIMAGE_EXTRACT_AND_RUN=1" >> "$GITHUB_ENV"
+          echo "PROGRAM=$(echo "$PWD"/*.AppImage)" >> "$GITHUB_ENV"
+      - run: xvfb-run -a -s "-screen 0 1400x900x24" packaging/check.sh "$PROGRAM" pictures
+      # Most desktops use Wayland today, where the window takes another way.
+      - name: Start it on a Wayland desktop as well
+        if: matrix.system == 'ubuntu:24.04'
+        run: |
+          apt-get install -y --no-install-recommends weston
+          weston --backend=headless-backend.so --socket=wayland-9 --idle-time=0 &
+          trap "kill $!" EXIT
+          sleep 3
+          WAYLAND_DISPLAY=wayland-9 packaging/check.sh "$PROGRAM" pictures/wayland
+      - id: name
+        run: echo "of=$(echo '${{ matrix.system }}' | tr ':' '-')" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v6
+        with: { name: "pictures-${{ steps.name.outputs.of }}", path: pictures, if-no-files-found: error }
+
+  windows-program:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install Rust
+        run: rustup toolchain install "$RUST" --profile minimal && rustup default "$RUST"
+      - run: cargo build --release --locked
+      - uses: actions/upload-artifact@v6
+        with: { name: windows-program, path: target/release/sidewise.exe, if-no-files-found: error }
+
+  windows:
+    needs: [licenses, windows-program]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends nsis zip
+      - uses: actions/download-artifact@v7
+        with: { path: Sidewise, pattern: "{licenses,windows-program}", merge-multiple: true }
+      - name: Make the installer, and an archive for those who can't install anything
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          sed 's/$/\r/' LICENSE > Sidewise/LICENSE.txt
+          sed -i 's/\r*$/\r/' Sidewise/THIRD-PARTY.txt
+          mkdir packages
+          makensis -V2 -WX -DVERSION="$version" -DFILES="$PWD/Sidewise" -DOUT="$PWD/packages/Sidewise-$version-windows-setup.exe" packaging/windows/installer.nsi
+          zip -9 -r "packages/Sidewise-$version-windows.zip" Sidewise
+          ls -l packages
+      - uses: actions/upload-artifact@v6
+        with: { name: windows, path: packages, if-no-files-found: error }
+
+  windows-check:
+    needs: windows
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v7
+        with: { name: windows }
+      - name: Install
+        run: |
+          setup=$(echo ./Sidewise-*-windows-setup.exe)
+          MSYS2_ARG_CONV_EXCL='*' "$setup" /S
+          ls -l "$LOCALAPPDATA/Programs/Sidewise"
+          ls -l "$APPDATA/Microsoft/Windows/Start Menu/Programs/Sidewise.lnk"
+      - run: packaging/check.sh '"$LOCALAPPDATA/Programs/Sidewise/sidewise.exe"' pictures
+      - uses: actions/upload-artifact@v6
+        with: { name: pictures-windows, path: pictures, if-no-files-found: error }
+      - name: Uninstall
+        run: |
+          MSYS2_ARG_CONV_EXCL='*' "$LOCALAPPDATA/Programs/Sidewise/uninstall.exe" /S
+          sleep 5
+          [ ! -e "$LOCALAPPDATA/Programs/Sidewise" ]
+
+  macos:
+    needs: licenses
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST" --profile minimal --target aarch64-apple-darwin --target x86_64-apple-darwin
+          rustup default "$RUST"
+      - uses: actions/download-artifact@v7
+        with: { name: licenses }
+      - run: packaging/macos/build.sh THIRD-PARTY.txt packages
+      - uses: actions/upload-artifact@v6
+        with: { name: macos, path: packages, if-no-files-found: error }
+      - name: Install
+        run: |
+          hdiutil attach -nobrowse -mountpoint /tmp/sidewise packages/*.dmg
+          cp -R /tmp/sidewise/Sidewise.app /Applications
+          hdiutil detach /tmp/sidewise
+          codesign --verify --strict --verbose=2 /Applications/Sidewise.app
+          lipo -archs /Applications/Sidewise.app/Contents/MacOS/sidewise
+      - run: packaging/check.sh /Applications/Sidewise.app/Contents/MacOS/sidewise pictures
+      - uses: actions/upload-artifact@v6
+        with: { name: pictures-macos, path: pictures, if-no-files-found: error }
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: [tests, linux-check, windows-check, macos]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with: { path: packages, pattern: "{linux,windows,macos}", merge-multiple: true }
+      - name: Write the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd packages
+          sha256sum -- * > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --generate-notes --title "Sidewise ${GITHUB_REF_NAME#v}" -- *

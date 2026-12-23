@@ -40,7 +40,9 @@ pub fn outline(lang: Lang, lines: &[String], colors: &Highlight) -> Result<Vec<P
         Shape::Indented => Ok(indented(&bare_lines(), colors)),
         Shape::Basic => Ok(basic::read(&bare_lines())),
         Shape::Pascal => Ok(pascal(&bare_lines())),
-        Shape::Markup => markup::read(&lines.join("\n"), lang.name() == "HTML").ok_or("This file isn't well-formed, so its structure can't be read."),
+        Shape::Markup => {
+            markup::read(&lines.join("\n"), lang.name() == "HTML").ok_or("This file isn't well-formed, so its structure can't be read.")
+        }
         Shape::None => Err("The structure is available for code, XML and HTML files."),
     }
 }
@@ -125,7 +127,9 @@ fn pascal(lines: &[String]) -> Vec<Part> {
             body = true;
         }
         let head = t.strip_prefix("class ").unwrap_or(t);
-        let kind = ["procedure", "function", "constructor", "destructor"].iter().find(|k| head.starts_with(*k) && head[k.len()..].starts_with(' '));
+        let kind = ["procedure", "function", "constructor", "destructor"]
+            .iter()
+            .find(|k| head.starts_with(*k) && head[k.len()..].starts_with(' '));
         let words: Vec<&str> = t.split(|c: char| !(c.is_alphanumeric() || c == '_')).filter(|w| !w.is_empty()).collect();
         // Lower case may take more or fewer bytes in some languages.
         let raw = if l.trim().len() == t.len() { l.trim() } else { t };
@@ -138,7 +142,11 @@ fn pascal(lines: &[String]) -> Vec<Part> {
             }
             out.push(Part { name, what: "function", depth: open.len(), lines: n..n + 1 });
             open.push((out.len() - 1, 0, false));
-        } else if t.contains('=') && !open.iter().any(|o| !o.2) && ["class", "record", "interface", "object"].iter().any(|k| words.iter().skip(1).any(|w| w == k)) && !t.ends_with("class;") {
+        } else if t.contains('=')
+            && !open.iter().any(|o| !o.2)
+            && ["class", "record", "interface", "object"].iter().any(|k| words.iter().skip(1).any(|w| w == k))
+            && !t.ends_with("class;")
+        {
             let what = if words.contains(&"record") { "record" } else { "class" };
             out.push(Part { name: raw.split('=').next().unwrap_or("").trim().to_string(), what, depth: open.len(), lines: n..n + 1 });
             if !t.ends_with(");") {
@@ -176,7 +184,10 @@ pub mod tests {
 
     /// The parts as short lines: depth, kind, name and place.
     pub fn list(lang: &str, s: &str) -> Vec<String> {
-        read(lang, s).iter().map(|p| format!("{}{} {} {}-{}", ".".repeat(p.depth), p.what, p.name, p.lines.start + 1, p.lines.end)).collect()
+        read(lang, s)
+            .iter()
+            .map(|p| format!("{}{} {} {}-{}", ".".repeat(p.depth), p.what, p.name, p.lines.start + 1, p.lines.end))
+            .collect()
     }
 
     #[test]

@@ -1,18 +1,24 @@
 //! Draws the texts, the bands between them and the overview on the right.
 use super::line::Metrics;
+use super::rows::Row;
 use super::*;
 use crate::command::keys_of;
 use crate::icons::{self, Icon};
 use crate::text::search;
-use crate::theme::{self, brighter, solid, tint, Palette};
-use crate::widgets::{self, spots, Tool};
-use eframe::egui::{pos2, vec2, Align2, Button, Color32, CursorIcon, FontId, Key, Mesh, Pos2, Rect, Response, Sense, Shape, Stroke, TextEdit, Ui, UiBuilder, Vec2};
+use crate::theme::{self, Palette, brighter, solid, tint};
+use crate::widgets::{self, Tool, Typed, spots};
+use eframe::egui::{
+    Align2, Color32, CursorIcon, FontId, Mesh, Pos2, Rect, Response, Role, Sense, Shape, Stroke, StrokeKind, Ui, UiBuilder, Vec2,
+    WidgetInfo, pos2, vec2,
+};
 
 const HEAD: f32 = 36.0;
 const GAP: f32 = 54.0;
 const MAP: f32 = 20.0;
 /// Height of the bar for scrolling sideways.
 const BAR: f32 = 10.0;
+/// What the fields with the paths are called.
+const SIDES: [&str; 3] = ["Path of the first file", "Path of the second file", "Path of the third file"];
 /// Edges of a change; this gray shows on light and on dark pages.
 const EDGE: Color32 = Color32::from_rgb(128, 128, 128);
 
@@ -37,10 +43,6 @@ fn arrow(layout: Layout, from: usize, to: usize) -> Icon {
 impl FileView {
     pub fn text_id(&self, p: usize) -> egui::Id {
         self.id.with(("text", p))
-    }
-
-    pub fn path_id(&self, p: usize) -> egui::Id {
-        self.id.with(("path", p))
     }
 
     fn areas(&self, body: Rect) -> Areas {
@@ -101,36 +103,24 @@ impl FileView {
         }
     }
 
-    /// The color of a change between a pair of sides. With three files both outer
-    /// ones are compared towards the middle.
+    /// The color of a change between a pair of sides. What was merged already
+    /// steps back behind what is still to do.
     fn color(&self, i: usize, g: usize, st: &Settings) -> [u8; 4] {
         let r = &self.regions[i];
-        let kind = if !self.three() {
-            r.kind
-        } else if r.r[g * 2].is_empty() {
-            Kind::OnlyRight
-        } else if r.r[1].is_empty() {
-            Kind::OnlyLeft
-        } else {
-            Kind::Modified
-        };
-        let c = match kind {
-            _ if r.moved => st.colors.moved,
-            Kind::Modified => st.colors.modified,
-            Kind::OnlyRight => st.colors.inserted,
-            Kind::OnlyLeft => st.colors.missing,
-        };
-        if self.active == Some(i) { brighter(c) } else { c }
+        let c = if r.moved { st.colors.moved } else { st.colors.of(r.kind(g, self.three())) };
+        let [red, green, blue, strength] = if self.active == Some(i) { brighter(c) } else { c };
+        [red, green, blue, if r.open { strength } else { strength / 2 }]
     }
 
     /// The changes on screen.
     fn visible(&self, tops: &[f32; 3]) -> Vec<usize> {
         let seen = self.visible_panes();
-        let found: BTreeSet<usize> = seen.iter().flat_map(|p| self.rows.segs[self.rows.visible(*p, tops[*p], self.h)].iter().filter_map(|s| s.region)).collect();
+        let found: BTreeSet<usize> =
+            seen.iter().flat_map(|p| self.rows.segs[self.rows.visible(*p, tops[*p], self.h)].iter().filter_map(|s| s.region)).collect();
         found.into_iter().filter(|i| self.counts(*i)).collect()
     }
 
-    pub fn ui(&mut self, ui: &mut Ui, st: &mut Settings) {
+    pub(super) fn draw(&mut self, ui: &mut Ui, st: &mut Settings) {
         let had = ui.memory(|m| m.focused());
         self.keep_old = st.keep_old;
         self.watch(ui.ctx(), st);
@@ -154,7 +144,11 @@ impl FileView {
         let reach = self.reaches(&a, &m, st);
         // A bar for scrolling sideways takes its room from all sides alike.
         let bar = reach.iter().any(|r| *r > 0.0);
-        let texts: Vec<(usize, Rect)> = a.panes.iter().map(|(p, _, t)| (*p, Rect::from_min_max(t.min, pos2(t.right(), t.bottom() - if bar { BAR } else { 0.0 })))).collect();
+        let texts: Vec<(usize, Rect)> = a
+            .panes
+            .iter()
+            .map(|(p, _, t)| (*p, Rect::from_min_max(t.min, pos2(t.right(), t.bottom() - if bar { BAR } else { 0.0 }))))
+            .collect();
         self.h = (texts[0].1.height() / m.row).max(1.0);
         for (p, r) in &texts {
             self.cols[*p] = ((r.width() - self.numbers(*p, &m) - 14.0) / m.cell).max(1.0) as usize;
@@ -170,6 +164,7 @@ impl FileView {
         let mut menu = None;
         for (p, r) in &texts {
             let resp = ui.interact(*r, self.text_id(*p), Sense::click_and_drag());
+            self.tell(&resp, *p);
             spots::note(format_args!("text {p}"), *r);
             if resp.has_focus() {
                 self.focus = *p;
@@ -234,6 +229,7 @@ impl FileView {
     fn gaps_drag(&mut self, ui: &Ui, a: &Areas) {
         for (l, r, rect) in &a.gaps {
             let resp = ui.interact(*rect, self.id.with(("gap", *l)), Sense::click_and_drag());
+            resp.widget_info(|| WidgetInfo::labeled(Role::Splitter, true, "Width of the sides"));
             spots::note(format_args!("gap {l}"), *rect);
             if resp.hovered() || resp.dragged() {
                 ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
@@ -277,7 +273,7 @@ impl FileView {
     }
 
     fn wheel(&mut self, ui: &Ui, a: &Areas, texts: &[(usize, Rect)], m: &Metrics, st: &mut Settings) {
-        let (wheel, zoom, at) = ui.input(|i| (i.smooth_scroll_delta, i.zoom_delta(), i.pointer.hover_pos()));
+        let (wheel, zoom, at) = ui.input(|i| (i.smooth_scroll_delta(), i.zoom_delta(), i.pointer.hover_pos()));
         let whole = a.panes.iter().fold(a.map, |r, p| r.union(p.1).union(p.2));
         let Some(at) = at.filter(|at| whole.contains(*at) && ui.is_enabled() && ui.rect_contains_pointer(whole)) else { return };
         if zoom != 1.0 {
@@ -286,7 +282,6 @@ impl FileView {
             if !(0.92..1.08).contains(&self.zoom) {
                 st.font_size = (st.font_size + if self.zoom > 1.0 { 1.0 } else { -1.0 }).clamp(8.0, 32.0);
                 self.zoom = 1.0;
-                st.save();
             }
             return;
         }
@@ -347,7 +342,13 @@ impl FileView {
                 let room = r.width() - self.numbers(*p, m) - 14.0;
                 let hx = self.panes[*p].hx;
                 let far = m.cell * 4.0;
-                let to = if x > hx + room - m.cell { x - room + far } else if x < hx { x - far } else { hx };
+                let to = if x > hx + room - m.cell {
+                    x - room + far
+                } else if x < hx {
+                    x - far
+                } else {
+                    hx
+                };
                 if to != hx {
                     self.slide(*p, to, sync);
                 }
@@ -356,6 +357,27 @@ impl FileView {
         for (pane, reach) in self.panes.iter_mut().zip(reach) {
             pane.hx = pane.hx.min(reach);
         }
+    }
+
+    /// Tells a screen reader which text this is, and about the line at the cursor.
+    fn tell(&self, resp: &Response, p: usize) {
+        let pane = &self.panes[p];
+        let line = pane.caret.line;
+        resp.widget_info(|| {
+            let mut info = WidgetInfo::labeled(Role::MultilineTextInput, true, pane.name());
+            info.current_text_value = pane.doc.lines.get(line).cloned();
+            info
+        });
+        resp.ctx.accesskit_node_builder(resp.id, |node| {
+            let here = |r: &&Region| r.r[p].contains(&line);
+            let change = self.regions.iter().find(here).map(|r| match r.kind(if p == 2 { 1 } else { 0 }, self.three()) {
+                _ if r.conflict => ", conflict",
+                Kind::Changed => ", changed",
+                Kind::New => ", new",
+                Kind::Missing => ", missing on the other side",
+            });
+            node.set_description(format!("Line {}{}", line + 1, change.unwrap_or_default()));
+        });
     }
 
     fn head(&mut self, ui: &mut Ui, p: usize, r: Rect, st: &Settings) {
@@ -368,18 +390,22 @@ impl FileView {
         let mut open = false;
         let mut save = false;
         let mut past = None;
-        ui.allocate_new_ui(UiBuilder::new().max_rect(r.shrink2(vec2(6.0, 4.0))), |ui| {
+        ui.scope_builder(UiBuilder::new().max_rect(r.shrink2(vec2(6.0, 4.0))), |ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 3.0;
                 let d = &self.panes[p].doc;
                 let tip = keys_of(ui.ctx(), Cmd::Save).map_or(String::new(), |k| format!("Save this side ({k})"));
-                let b = widgets::tool(ui, Tool { icon: Icon::Save, label: "", tip: &tip, enabled: d.dirty() || (d.path.is_none() && d.lines != [""]), on: false });
+                let b = widgets::tool(
+                    ui,
+                    Tool { icon: Icon::Save, label: "", tip: &tip, enabled: d.dirty() || (d.path.is_none() && d.lines != [""]), on: false },
+                );
                 spots::note(format_args!("save {p}"), b.rect);
                 save = b.clicked();
-                let b = widgets::tool(ui, Tool { icon: Icon::Folder, label: "", tip: "Open a file on this side", enabled: true, on: false });
+                let b =
+                    widgets::tool(ui, Tool { icon: Icon::Folder, label: "", tip: "Open a file on this side", enabled: true, on: false });
                 spots::note(format_args!("open {p}"), b.rect);
                 open = b.clicked();
-                past = widgets::past_paths(ui, self.id.with(("past", p)), &st.past_files[p]);
+                past = widgets::past_paths(ui, &st.past_files[p]);
                 if self.panes[p].doc.dirty() {
                     let (dot, resp) = ui.allocate_exact_size(vec2(12.0, 12.0), Sense::hover());
                     ui.painter().circle_filled(dot.center(), 4.0, pal.warn);
@@ -387,34 +413,25 @@ impl FileView {
                 }
                 let id = self.path_id(p);
                 let pane = &mut self.panes[p];
-                let free = if widgets::can_drop() { "Drop a file here, open one, or just type below" } else { "Open a file, or just type below" };
-                let hint = pane.title.clone().unwrap_or(free.into());
-                let field = TextEdit::singleline(&mut pane.path_text).id(id).hint_text(hint.clone()).desired_width(f32::INFINITY);
-                // While nobody types, the end of a long path matters more.
-                let editing = ui.memory(|m| m.has_focus(id));
-                let field = if editing {
-                    ui.add(field.frame(true).vertical_align(egui::Align::Center))
+                let free = if crate::outside::can_drop() {
+                    "Drop a file here, open one, or just type below"
                 } else {
-                    let font = egui::TextStyle::Body.resolve(ui.style());
-                    let mut short = widgets::fit_path(ui, &pane.path_text, &font, ui.available_width() - 12.0);
-                    let r = ui.add(TextEdit::singleline(&mut short).id(id).hint_text(hint).desired_width(f32::INFINITY).vertical_align(egui::Align::Center));
-                    if r.gained_focus() {
-                        ui.ctx().request_repaint();
-                    }
-                    r
+                    "Open a file, or just type below"
                 };
+                let hint = pane.title.clone().unwrap_or(free.into());
+                let (field, typed) = widgets::path_field(ui, id, &mut pane.path_text, &hint, SIDES[p]);
                 spots::note(format_args!("path {p}"), field.rect);
-                if field.lost_focus() {
-                    let (enter, text) = (ui.input(|i| i.key_pressed(Key::Enter)), pane.path_text.trim().to_string());
-                    if enter && !text.is_empty() {
-                        self.load(p, Path::new(&text));
+                match typed {
+                    Some(Typed::Path(path)) => {
+                        self.load(p, &path);
                         self.grab_focus = true;
-                    } else {
-                        pane.path_text = pane.doc.path.as_ref().map_or(String::new(), |p| p.display().to_string());
                     }
-                } else if !editing && !field.has_focus() {
-                    if let Some(about) = field.hovered().then(|| self.panes[p].about()).flatten() {
-                        field.on_hover_text(about);
+                    Some(Typed::Left) => pane.path_text = pane.doc.path.as_ref().map_or(String::new(), |p| p.display().to_string()),
+                    None if field.has_focus() => {}
+                    None => {
+                        if let Some(about) = field.hovered().then(|| pane.about()).flatten() {
+                            field.on_hover_text(about);
+                        }
                     }
                 }
             });
@@ -437,12 +454,8 @@ impl FileView {
         let mut out = None;
         ui.set_min_width(220.0);
         let mut item = |ui: &mut Ui, text: &str, c: Cmd| {
-            let keys = keys_of(ui.ctx(), c).unwrap_or_default();
-            let r = ui.add_enabled(self.can(c), Button::new(text).shortcut_text(keys));
-            spots::note(text, r.rect);
-            if r.clicked() {
+            if widgets::item(ui, None, self.can(c), text, c) {
                 out = Some(c);
-                ui.close_menu();
             }
         };
         let three = self.three();
@@ -513,7 +526,7 @@ impl FileView {
         let small = FontId::monospace(m.font.size * 0.88);
         let spans = pane.colors.as_ref().map_or(&[][..], |c| &c.spans);
         let find = self.find.shown().filter(|_| self.focus == p);
-        let (sel_a, sel_b) = pane.picked();
+        let (sel_a, sel_b) = pane.selection();
         let select = if focused || self.find.open { pal.select } else { pal.select.gamma_multiply(0.6) };
         let last = ((top + self.h).ceil() as usize + 1).min(self.rows.rows[p].len());
         // Cutting a long line into rows is slow, so all rows of it share the work.
@@ -552,9 +565,19 @@ impl FileView {
             let here = focused && l == pane.caret.line;
             if part == 0 {
                 let marked = pane.bookmarks.contains(&l);
-                let ink = if marked { pal.paper } else if here { pal.ink } else { pal.soft };
+                let ink = if marked {
+                    pal.paper
+                } else if here {
+                    pal.ink
+                } else {
+                    pal.soft
+                };
                 if marked {
-                    on.rect_filled(Rect::from_min_max(pos2(rect.left() + 5.0, y + 1.0), pos2(numbers - 3.0, y + m.row - 1.0)), 4.0, pal.accent);
+                    on.rect_filled(
+                        Rect::from_min_max(pos2(rect.left() + 5.0, y + 1.0), pos2(numbers - 3.0, y + m.row - 1.0)),
+                        4.0,
+                        pal.accent,
+                    );
                 }
                 on.text(pos2(numbers - 7.0, y + m.row / 2.0), Align2::RIGHT_CENTER, l + 1, small.clone(), ink);
             }
@@ -568,7 +591,7 @@ impl FileView {
             }
             for r in find.map_or(vec![], |re| search::in_line(re, line)).iter().filter(|r| covers(r)) {
                 let r = Rect::from_min_max(pos2(x_at(r.start), y + 1.0), pos2(x_at(r.end), y + m.row - 1.0));
-                on_text.rect(r, 2.0, pal.hit, Stroke::new(1.0_f32, pal.warn));
+                on_text.rect(r, 2.0, pal.hit, Stroke::new(1.0_f32, pal.warn), StrokeKind::Inside);
             }
             if sel_a < sel_b && sel_a.line <= l && l <= sel_b.line {
                 let from = if l == sel_a.line { sel_a.col.max(letters.start) } else { letters.start };
@@ -590,7 +613,14 @@ impl FileView {
     /// The blinking cursor, and letters an input method is still working on.
     fn caret(&self, ui: &Ui, on: &egui::Painter, pane: Rect, (x, y): (f32, f32), m: &Metrics, pal: &Palette) {
         let r = Rect::from_min_max(pos2(x, y + 1.0), pos2(x + 1.5, y + m.row - 1.0));
-        ui.ctx().output_mut(|o| o.ime = Some(egui::output::IMEOutput { rect: pane, cursor_rect: r }));
+        ui.ctx().output_mut(|o| {
+            o.ime = Some(egui::output::IMEOutput {
+                purpose: Default::default(),
+                rect: pane,
+                cursor_rect: r,
+                should_interrupt_composition: false,
+            })
+        });
         if !self.half_typed.is_empty() {
             let g = on.layout_no_wrap(self.half_typed.clone(), m.font.clone(), pal.ink);
             let r = Rect::from_min_size(pos2(x, y), vec2(g.size().x, m.row));
@@ -619,7 +649,7 @@ impl FileView {
         let pal = theme::of(ui);
         let resp = ui.interact(at, self.id.with(("copy", i, from)), Sense::click());
         let (fill, ink) = if resp.hovered() { (pal.accent, pal.paper) } else { (pal.paper, pal.ink) };
-        ui.painter().rect(at, 5.0, fill, Stroke::new(1.0_f32, if resp.hovered() { pal.accent } else { EDGE }));
+        ui.painter().rect(at, 5.0, fill, Stroke::new(1.0_f32, if resp.hovered() { pal.accent } else { EDGE }), StrokeKind::Inside);
         icons::draw(ui.painter(), at.shrink(2.0), arrow(self.layout, from, to), ink);
         spots::note(format_args!("copy {i} {from}"), at);
         let tip = match (self.three(), self.layout, from < to) {
@@ -636,7 +666,16 @@ impl FileView {
 
     /// The curved bands between two sides, with the copy buttons.
     #[allow(clippy::too_many_arguments)]
-    fn gap(&self, ui: &Ui, (l, r): (usize, usize), rect: Rect, row: f32, tops: &[f32; 3], shown: &[usize], st: &Settings) -> Option<(usize, usize, usize)> {
+    fn gap(
+        &self,
+        ui: &Ui,
+        (l, r): (usize, usize),
+        rect: Rect,
+        row: f32,
+        tops: &[f32; 3],
+        shown: &[usize],
+        st: &Settings,
+    ) -> Option<(usize, usize, usize)> {
         let pal = theme::of(ui);
         let mut act = None;
         let on = ui.painter_at(rect);
@@ -713,7 +752,9 @@ impl FileView {
         let pal = theme::of(ui);
         ui.painter().rect_filled(whole, 0.0, pal.panel);
         ui.painter().vline(whole.left(), whole.y_range(), Stroke::new(1.0_f32, pal.line));
-        for (n, icon, cmd, tip) in [(0, Icon::ChevronUp, Cmd::Prev, "Previous difference"), (1, Icon::ChevronDown, Cmd::Next, "Next difference")] {
+        for (n, icon, cmd, tip) in
+            [(0, Icon::ChevronUp, Cmd::Prev, "Previous difference"), (1, Icon::ChevronDown, Cmd::Next, "Next difference")]
+        {
             let at = Rect::from_min_size(whole.min + vec2(1.0, n as f32 * HEAD / 2.0), vec2(MAP - 1.0, HEAD / 2.0));
             let can = self.can(cmd);
             let resp = ui.interact(at, self.id.with(("jump", n)), if can { Sense::click() } else { Sense::hover() });
@@ -729,6 +770,7 @@ impl FileView {
 
         let r = Rect::from_min_max(pos2(whole.left() + 1.0, whole.top() + HEAD), whole.max);
         let resp = ui.interact(r, self.id.with("map"), Sense::click_and_drag());
+        resp.widget_info(|| WidgetInfo::labeled(Role::ScrollBar, true, "Overview of the differences"));
         spots::note("map", r);
         let on = ui.painter_at(r);
         let sync = st.sync_scroll;
@@ -753,6 +795,11 @@ impl FileView {
         // While something is searched, the places found have a strip of their own.
         let (x1, x2) = (r.left() + 3.0, r.right() - if hits { 9.0 } else { 4.0 });
         let half = (x1 + x2 + 1.0) / 2.0;
+        let ink_of = |i: usize, g: usize| match (&self.regions[i], solid(self.color(i, g, st))) {
+            (r, _) if r.conflict => Color32::RED,
+            (r, c) if !r.open => theme::between(c, pal.panel, 0.55),
+            (_, c) => c,
+        };
         let list = match (self.three(), self.layout) {
             (false, _) | (_, Layout::First) => vec![(0, x1, x2)],
             (_, Layout::Last) => vec![(1, x1, x2)],
@@ -765,7 +812,7 @@ impl FileView {
             let y = r.top() + from * scale;
             let end = y + (len * scale).max(3.0);
             for (g, x1, x2) in list.iter().copied().filter(|x| self.regions[i].changed[x.0]) {
-                let ink = if self.regions[i].conflict { Color32::RED } else { solid(self.color(i, g, st)) };
+                let ink = ink_of(i, g);
                 // Thousands of changes share a few hundred pixels.
                 if (end - last[g].0 > 0.5) || ink != last[g].1 {
                     on.rect_filled(Rect::from_min_max(pos2(x1, y), pos2(x2, end)), 1.0, ink);
@@ -791,9 +838,10 @@ impl FileView {
                 }
             }
         }
-        let view = Rect::from_min_size(pos2(r.left() + 1.0, y_of(now(self)).clamp(r.top(), r.bottom() - tall)), vec2(r.width() - 2.0, tall));
+        let view =
+            Rect::from_min_size(pos2(r.left() + 1.0, y_of(now(self)).clamp(r.top(), r.bottom() - tall)), vec2(r.width() - 2.0, tall));
         let strong = if resp.hovered() || resp.dragged() { 0.16 } else { 0.10 };
-        on.rect(view, 3.0, pal.ink.gamma_multiply(strong), Stroke::new(1.0_f32, pal.ink.gamma_multiply(0.45)));
+        on.rect(view, 3.0, pal.ink.gamma_multiply(strong), Stroke::new(1.0_f32, pal.ink.gamma_multiply(0.45)), StrokeKind::Inside);
     }
 
     /// The bar for scrolling one side sideways.
@@ -804,6 +852,7 @@ impl FileView {
             return;
         }
         let resp: Response = ui.interact(r, self.id.with(("bar", p)), Sense::click_and_drag());
+        resp.widget_info(|| WidgetInfo::labeled(Role::ScrollBar, true, "Scroll sideways"));
         let wide = (r.width() * r.width() / (r.width() + reach)).max(30.0);
         let scale = (r.width() - wide) / reach;
         if resp.dragged() {

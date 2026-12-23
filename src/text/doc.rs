@@ -1,6 +1,11 @@
 //! A text file in memory: loading, safe saving, editing and undo.
+use super::diff::hash_text;
+use super::runs::{Effort, match_runs};
+use super::trace::Trace;
+use std::io::Read;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Instant, SystemTime};
 
 /// Files above this size are refused instead of filling the memory.
@@ -23,8 +28,8 @@ pub enum Enc {
 /// Windows-1252 differs from Latin-1 only here. Codes without a character keep
 /// their number, so every file survives being read and saved.
 const WIN_1252: [char; 32] = [
-    '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8d}', 'Ž', '\u{8f}', '\u{90}', '‘', '’', '“', '”', '•', '–', '—',
-    '˜', '™', 'š', '›', 'œ', '\u{9d}', 'ž', 'Ÿ',
+    '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8d}', 'Ž', '\u{8f}', '\u{90}', '‘', '’', '“', '”', '•', '–',
+    '—', '˜', '™', 'š', '›', 'œ', '\u{9d}', 'ž', 'Ÿ',
 ];
 
 impl Enc {
@@ -148,6 +153,15 @@ struct Edit {
     before: Pos,
     after: Pos,
     typed: Option<Instant>,
+    /// What the record of a merge was on the other side of this edit.
+    trace: Option<Trace>,
+}
+
+/// The text a merge began with, and what became of its lines since.
+#[derive(Clone)]
+pub struct Begun {
+    pub lines: Arc<Vec<String>>,
+    pub trace: Trace,
 }
 
 /// Lines `at..at + old` became `at..at + new`.
@@ -170,6 +184,9 @@ type Stamp = (Option<SystemTime>, u64);
 
 pub struct Doc {
     pub path: Option<PathBuf>,
+    /// Where a text came from that can be read only once, such as the output of
+    /// another program. There is no file behind it to watch or to save.
+    pub source: Option<PathBuf>,
     pub lines: Vec<String>,
     ends: Vec<Eol>,
     eol: Eol,
@@ -181,10 +198,16 @@ pub struct Doc {
     saved_rev: u64,
     next_rev: u64,
     stamp: Option<Stamp>,
+    /// The state of the file that was found to be another one.
+    other: Option<Stamp>,
     undo: Vec<(Edit, u64)>,
     redo: Vec<(Edit, u64)>,
     /// What changed since somebody last asked, in order.
     changes: Vec<Change>,
+    /// The text is the result of a merge, or could become one.
+    merges: bool,
+    /// Set with the first change to it. Until then the text is what it was.
+    begun: Option<Begun>,
 }
 
 fn cut_lines(text: &str) -> (Vec<String>, Vec<Eol>) {
@@ -263,6 +286,7 @@ impl Doc {
         ends.push(eol);
         Doc {
             path,
+            source: None,
             lines,
             ends,
             eol,
@@ -272,9 +296,30 @@ impl Doc {
             saved_rev: 0,
             next_rev: 1,
             stamp: None,
+            other: None,
             undo: vec![],
             redo: vec![],
             changes: vec![],
+            merges: false,
+            begun: None,
+        }
+    }
+
+    /// From here on, changes to the text are part of a merge.
+    pub fn begin(&mut self) {
+        (self.merges, self.begun) = (true, None);
+        self.undo.iter_mut().chain(&mut self.redo).for_each(|(e, _)| e.trace = None);
+    }
+
+    /// How the merge began, as soon as something was changed since.
+    pub fn begun(&self) -> Option<&Begun> {
+        self.begun.as_ref()
+    }
+
+    /// Has to be called before the lines change.
+    fn remember(&mut self) {
+        if self.merges && self.begun.is_none() {
+            self.begun = Some(Begun { lines: Arc::new(self.lines.clone()), trace: Trace::default() });
         }
     }
 
@@ -290,7 +335,12 @@ impl Doc {
         if meta.len() > MAX_FILE {
             return Err(format!("{show} is too large to open ({}).", size_text(meta.len())));
         }
-        let bytes = std::fs::read(path).map_err(|e| format!("Can't open {show}: {e}"))?;
+        // Not everything tells its size beforehand, and some things never end.
+        let mut bytes = Vec::with_capacity(meta.len() as usize + 1);
+        let read = std::fs::File::open(path).and_then(|f| f.take(MAX_FILE + 1).read_to_end(&mut bytes));
+        if read.map_err(|e| format!("Can't open {show}: {e}"))? as u64 > MAX_FILE {
+            return Err(format!("{show} is too large to open."));
+        }
         let mut d = match decode(&bytes) {
             Some((text, enc)) => Doc::from_text(&text, enc, Some(path.to_path_buf())),
             None if meta.len() > MAX_BINARY => {
@@ -303,6 +353,9 @@ impl Doc {
             }
         };
         d.stamp = Some((meta.modified().ok(), meta.len()));
+        if !meta.is_file() {
+            d.source = d.path.take();
+        }
         Ok(d)
     }
 
@@ -381,12 +434,17 @@ impl Doc {
         match stamp_of(p) {
             None => Disk::Gone,
             Some(now) if now == was => Disk::Same,
+            Some(now) if self.other == Some(now) => Disk::Changed,
             Some(now) => {
-                let same = now.1 == was.1 && !self.dirty() && Doc::load(p).is_ok_and(|d| d.lines == self.lines && d.ends == self.ends && d.enc == self.enc);
+                let same = now.1 == was.1
+                    && !self.dirty()
+                    && Doc::load(p).is_ok_and(|d| d.lines == self.lines && d.ends == self.ends && d.enc == self.enc);
                 if same {
                     self.stamp = Some(now);
                     Disk::Same
                 } else {
+                    // Reading it once is enough to know.
+                    self.other = Some(now);
                     Disk::Changed
                 }
             }
@@ -457,10 +515,7 @@ impl Doc {
         let head: String = self.lines[a.line].chars().take(a.col).collect();
         let tail: String = self.lines[b.line].chars().skip(b.col).collect();
         let (mut new, _) = cut_lines(text);
-        let after = Pos {
-            line: a.line + new.len() - 1,
-            col: new.last().unwrap().chars().count() + if new.len() == 1 { a.col } else { 0 },
-        };
+        let after = Pos { line: a.line + new.len() - 1, col: new.last().unwrap().chars().count() + if new.len() == 1 { a.col } else { 0 } };
         new[0].insert_str(0, &head);
         new.last_mut().unwrap().push_str(&tail);
         let mut ends = vec![self.eol; new.len()];
@@ -471,11 +526,26 @@ impl Doc {
 
     /// Replaces whole lines (used when a change is copied across).
     pub fn replace_lines(&mut self, r: Range<usize>, new: Vec<String>) {
-        // Lines that stay in number keep the ends they had.
-        let kept = |k: usize| if r.len() == new.len() { self.ends[r.start + k] } else { self.eol };
-        let ends = (0..new.len()).map(kept).collect();
+        let ends = self.ends_for(&r, &new);
         let at = Pos { line: r.start, col: 0 };
         self.splice(r, new, ends, (at, at), false);
+    }
+
+    /// The ends of lines that take the place of others. In a file with different
+    /// line ends every line that stays keeps its own.
+    fn ends_for(&self, r: &Range<usize>, new: &[String]) -> Vec<Eol> {
+        if r.len() == new.len() {
+            return self.ends[r.clone()].to_vec();
+        }
+        let mut ends = vec![self.eol; new.len()];
+        if self.mixed_ends() {
+            let sums = |l: &[String]| l.iter().map(|l| hash_text(l)).collect::<Vec<u64>>();
+            let (a, b) = (sums(&self.lines[r.clone()]), sums(new));
+            for (i, j, n) in match_runs(&a, &b, &vec![true; a.len()], &mut Effort::default()) {
+                ends[j..j + n].copy_from_slice(&self.ends[r.start + i..r.start + i + n]);
+            }
+        }
+        ends
     }
 
     /// Gives every line the same end; can be undone like any other change.
@@ -492,8 +562,50 @@ impl Doc {
             let at = Pos::default();
             let none = || (vec![], vec![]);
             let ((old, old_ends), (new, new_ends)) = (none(), none());
-            self.keep(Edit { at: 0, old, new, old_ends, new_ends, old_enc: was, new_enc: enc, before: at, after: at, typed: None });
+            let trace = self.begun.as_ref().map(|b| b.trace.clone());
+            self.keep(Edit { at: 0, old, new, old_ends, new_ends, old_enc: was, new_enc: enc, before: at, after: at, typed: None, trace });
         }
+    }
+
+    /// Replaces several ranges of whole lines at once, in order and as one step.
+    pub fn replace_parts(&mut self, parts: &[(Range<usize>, &[String])]) {
+        self.remember();
+        let mut trace = self.begun.as_ref().map(|b| b.trace.clone());
+        let (mut new, mut at) = (Vec::with_capacity(self.lines.len()), 0);
+        for (r, lines) in parts {
+            new.extend_from_slice(&self.lines[at..r.start]);
+            new.extend_from_slice(lines);
+            at = r.end;
+        }
+        new.extend_from_slice(&self.lines[at..]);
+        for (r, lines) in parts.iter().rev() {
+            trace.iter_mut().for_each(|t| t.note(r.start, r.len(), lines.len()));
+        }
+        self.replace_lines(0..self.lines.len(), new);
+        // The exact places are known here and need not be found again.
+        if let (Some(b), Some(t)) = (&mut self.begun, trace) {
+            b.trace = t;
+        }
+    }
+
+    /// Tells those who follow the text what just changed in it. Returns the record
+    /// of the merge from before.
+    fn changed(&mut self, at: usize, old: &[String], new: usize) -> Option<Trace> {
+        self.changes.push(Change { at, old: old.len(), new });
+        let b = self.begun.as_mut()?;
+        let was = b.trace.clone();
+        b.trace.note_lines(at, old, new, &b.lines, &self.lines);
+        Some(was)
+    }
+
+    /// The same for going back or forth to a text that was there already, when the
+    /// record is known. Returns the one for the way back.
+    fn returned(&mut self, at: usize, old: &[String], new: usize, trace: Option<Trace>) -> Option<Trace> {
+        let was = self.changed(at, old, new);
+        // Without one, the merge began in between.
+        let (b, trace) = (self.begun.as_mut()?, trace?);
+        b.trace = trace;
+        was
     }
 
     fn keep(&mut self, e: Edit) {
@@ -523,9 +635,10 @@ impl Doc {
         new_ends.truncate(new_ends.len() - tail);
         new_ends.drain(..head);
 
+        self.remember();
         let old: Vec<String> = self.lines.splice(r.clone(), new.iter().cloned()).collect();
         let old_ends: Vec<Eol> = self.ends.splice(r.clone(), new_ends.iter().copied()).collect();
-        self.changes.push(Change { at: r.start, old: old.len(), new: new.len() });
+        let trace = self.changed(r.start, &old, new.len());
         let now = Instant::now();
         // Letters typed in a row undo together.
         if let Some((e, _)) = self.undo.last_mut().filter(|_| typed && self.redo.is_empty()) {
@@ -541,14 +654,27 @@ impl Doc {
             }
         }
         let enc = self.enc;
-        self.keep(Edit { at: r.start, old, new, old_ends, new_ends, old_enc: enc, new_enc: enc, before, after, typed: typed.then_some(now) });
+        self.keep(Edit {
+            at: r.start,
+            old,
+            new,
+            old_ends,
+            new_ends,
+            old_enc: enc,
+            new_enc: enc,
+            before,
+            after,
+            typed: typed.then_some(now),
+            trace,
+        });
     }
 
     pub fn undo(&mut self) -> Option<Pos> {
         let (mut e, was) = self.undo.pop()?;
+        self.remember();
         self.lines.splice(e.at..e.at + e.new.len(), e.old.iter().cloned());
         self.ends.splice(e.at..e.at + e.new.len(), e.old_ends.iter().copied());
-        self.changes.push(Change { at: e.at, old: e.new.len(), new: e.old.len() });
+        e.trace = self.returned(e.at, &e.new, e.old.len(), e.trace.take());
         self.enc = e.old_enc;
         e.typed = None;
         let then = std::mem::replace(&mut self.rev, was);
@@ -559,10 +685,11 @@ impl Doc {
     }
 
     pub fn redo(&mut self) -> Option<Pos> {
-        let (e, then) = self.redo.pop()?;
+        let (mut e, then) = self.redo.pop()?;
+        self.remember();
         self.lines.splice(e.at..e.at + e.old.len(), e.new.iter().cloned());
         self.ends.splice(e.at..e.at + e.old.len(), e.new_ends.iter().copied());
-        self.changes.push(Change { at: e.at, old: e.old.len(), new: e.new.len() });
+        e.trace = self.returned(e.at, &e.old, e.new.len(), e.trace.take());
         self.enc = e.new_enc;
         let was = std::mem::replace(&mut self.rev, then);
         let p = e.after;
@@ -584,7 +711,7 @@ impl Doc {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::disk::tests::folder;
+    use crate::testing::{folder, random};
 
     fn at(line: usize, col: usize) -> Pos {
         Pos { line, col }
@@ -620,11 +747,7 @@ mod tests {
 
     #[test]
     fn several_changes_become_one() {
-        let mut s = 7u64;
-        let mut rnd = move |n: usize| {
-            s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-            (s >> 33) as usize % n
-        };
+        let mut rnd = random(7);
         for _ in 0..500 {
             let mut d = Doc::from_text(&(0..12).map(|i| format!("{i}\n")).collect::<String>(), Enc::Utf8, None);
             let before = d.lines.clone();
@@ -680,6 +803,28 @@ mod tests {
         assert!(d.dirty());
         d.undo();
         assert!(!d.dirty() && d.enc == Enc::Utf8);
+    }
+
+    #[test]
+    fn different_line_ends_survive_a_merge() {
+        let mut d = Doc::from_text("a\r\nb\nc\r\nd\n", Enc::Utf8, None);
+        d.replace_lines(0..5, ["a", "b", "new", "c", "d", ""].map(String::from).to_vec());
+        assert_eq!(d.text(), "a\r\nb\nnew\nc\r\nd\n");
+    }
+
+    /// The output of another program can't be read a second time.
+    #[cfg(unix)]
+    #[test]
+    fn pipes_are_read_once() {
+        let f = folder("pipe").join("p");
+        assert!(std::process::Command::new("mkfifo").arg(&f).status().unwrap().success());
+        let to = f.clone();
+        let writer = std::thread::spawn(move || std::fs::write(to, "one\ntwo"));
+        let mut d = Doc::load(&f).unwrap();
+        writer.join().unwrap().unwrap();
+        assert_eq!((d.text().as_str(), d.path.is_none(), d.source.as_ref()), ("one\ntwo", true, Some(&f)));
+        d.reload().unwrap();
+        assert_eq!((d.text().as_str(), d.disk()), ("one\ntwo", Disk::Same));
     }
 
     #[test]

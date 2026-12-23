@@ -1,5 +1,5 @@
 //! Writes a comparison as a web page or as a patch.
-use super::diff::{compare, Diff, Kind, Region, Rules, Side};
+use super::diff::{Diff, Kind, Region, Rules, Side, compare};
 use super::runs::Effort;
 use std::fmt::Write;
 use std::ops::Range;
@@ -28,7 +28,6 @@ pub struct Report<'a> {
     pub rules: &'a Rules,
     /// Changed, new and missing, as `#rrggbbaa`.
     pub colors: [String; 3],
-    pub whole: bool,
 }
 
 /// A page with the texts side by side that opens in any browser and prints well.
@@ -77,7 +76,7 @@ pub fn html(r: &Report) -> String {
         let start = if last { r.sides[0].lines.len() } else { shown[g].r[0].start };
         let equal = start - pos[0];
         let (head, tail) = (if g == 0 { 0 } else { AROUND }, if last { 0 } else { AROUND });
-        if r.whole || equal <= head + tail + 1 {
+        if equal <= head + tail + 1 {
             (0..equal).for_each(|k| same(&mut s, pos, k));
         } else {
             (0..head).for_each(|k| same(&mut s, pos, k));
@@ -100,7 +99,8 @@ pub fn html(r: &Report) -> String {
                 let class = if x.ignored { "" } else { region_class(x, n, p) };
                 let hard = if x.conflict { " c" } else { "" };
                 let marks = if x.ignored { vec![] } else { line_marks(r, p, l) };
-                let _ = write!(s, "<td class=\"n\">{}</td><td class=\"{class}{hard}\">{}</td>", l + 1, marked(&r.sides[p].lines[l], &marks));
+                let _ =
+                    write!(s, "<td class=\"n\">{}</td><td class=\"{class}{hard}\">{}</td>", l + 1, marked(&r.sides[p].lines[l], &marks));
             }
             s.push_str("</tr>\n");
         }
@@ -110,25 +110,19 @@ pub fn html(r: &Report) -> String {
     s
 }
 
+/// The style of a changed line on side `p` of `n`, with the colors it has on screen.
 fn region_class(x: &Region, n: usize, p: usize) -> &'static str {
-    if n == 2 {
-        return match x.kind {
-            Kind::Modified => "m",
-            Kind::OnlyRight => "a",
-            Kind::OnlyLeft => "d",
-        };
-    }
-    // Both outer sides are compared towards the middle, as on screen.
-    let g = match p {
+    let pair = match p {
+        _ if n == 2 => 0,
         0 if !x.changed[0] => return "",
         2 if !x.changed[1] => return "",
         1 => !x.changed[0] as usize,
         _ => p / 2,
     };
-    match (x.r[g * 2].is_empty(), x.r[1].is_empty()) {
-        (true, _) => "a",
-        (_, true) => "d",
-        _ => "m",
+    match x.kind(pair, n == 3) {
+        Kind::Changed => "m",
+        Kind::New => "a",
+        Kind::Missing => "d",
     }
 }
 
@@ -225,12 +219,12 @@ mod tests {
             diffs: std::slice::from_ref(&d),
             rules: &Rules::default(),
             colors: ["#00f", "#0f0", "#f00"].map(String::from),
-            whole: false,
         };
         let s = html(&r);
-        assert!(s.contains("a &amp; b – c") && s.contains("2 differences") && s.contains("&lt;t<b>w</b>o&gt;") && s.contains("4 equal lines"));
+        assert!(
+            s.contains("a &amp; b – c") && s.contains("2 differences") && s.contains("&lt;t<b>w</b>o&gt;") && s.contains("4 equal lines")
+        );
         assert!(!s.contains("<two>"));
-        assert!(!html(&Report { whole: true, ..r }).contains("equal lines"));
     }
 
     #[test]
@@ -244,16 +238,12 @@ mod tests {
     /// The system's own `patch` program must rebuild the right file.
     #[test]
     fn patches_apply() {
-        let dir = crate::disk::tests::folder("patch");
+        let dir = crate::testing::folder("patch");
         std::fs::create_dir_all(&dir).unwrap();
         if std::process::Command::new("patch").arg("--version").output().is_err() {
             return;
         }
-        let mut seed = 5u64;
-        let mut rnd = |n: u64| {
-            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-            (seed >> 33) % n
-        };
+        let mut rnd = crate::testing::random(5);
         for round in 0..60 {
             let mut make = || -> String {
                 let v: Vec<String> = (0..rnd(30)).map(|i| if rnd(4) == 0 { format!("x{}", rnd(9)) } else { format!("line {i}") }).collect();
@@ -266,7 +256,8 @@ mod tests {
             if x == y {
                 continue;
             }
-            let out = std::process::Command::new("patch").args(["--quiet", "--no-backup-if-mismatch", "-F0"]).arg(&f).arg(&p).output().unwrap();
+            let out =
+                std::process::Command::new("patch").args(["--quiet", "--no-backup-if-mismatch", "-F0"]).arg(&f).arg(&p).output().unwrap();
             let now = std::fs::read_to_string(&f).unwrap_or_default();
             assert_eq!(now, y, "round {round}: {}\n{}", String::from_utf8_lossy(&out.stdout), std::fs::read_to_string(&p).unwrap());
         }

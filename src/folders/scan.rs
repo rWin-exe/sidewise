@@ -1,12 +1,12 @@
 //! Lists two folders as one tree and compares the files in it.
 use crate::settings::FolderRules;
-use crate::text::diff::{self, same_text, Rules};
+use crate::text::diff::{self, Rules, same_text};
 use crate::text::doc::decode;
 use crate::text::runs::Effort;
 use crate::text::syntax::{Highlight, Lang};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
-use std::io::Read;
+use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::SystemTime;
@@ -25,14 +25,34 @@ pub enum State {
     Same,
 }
 
+/// What stands behind a name.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Sort {
+    /// A file or folder of its own, or a link to a file.
+    Plain,
+    /// A link to a folder. It is never entered, because it may lead in circles.
+    FolderLink,
+    /// A link that leads nowhere.
+    DeadLink,
+    /// A pipe, a socket or a device. Reading it could wait forever.
+    Special,
+    /// The name is all that may be known about it.
+    Unread,
+}
+
+impl Sort {
+    pub fn is_link(self) -> bool {
+        matches!(self, Sort::FolderLink | Sort::DeadLink)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Meta {
     /// The real name on this side; on Windows the case may differ.
     pub name: OsString,
     pub size: u64,
     pub time: Option<SystemTime>,
-    /// A link to a folder. It is never entered, because it may lead in circles.
-    pub link: bool,
+    pub sort: Sort,
 }
 
 #[derive(Clone, Debug)]
@@ -97,13 +117,13 @@ pub fn matches(list: &str, name: &str) -> bool {
 }
 
 #[cfg(windows)]
-fn hidden_or_system(_: &str, m: &std::fs::Metadata) -> (bool, bool) {
+fn hidden_or_system(_: &str, m: Option<&std::fs::Metadata>) -> (bool, bool) {
     use std::os::windows::fs::MetadataExt;
-    (m.file_attributes() & 2 != 0, m.file_attributes() & 4 != 0)
+    m.map_or((false, false), |m| (m.file_attributes() & 2 != 0, m.file_attributes() & 4 != 0))
 }
 
 #[cfg(not(windows))]
-fn hidden_or_system(name: &str, _: &std::fs::Metadata) -> (bool, bool) {
+fn hidden_or_system(name: &str, _: Option<&std::fs::Metadata>) -> (bool, bool) {
     (name.starts_with('.'), false)
 }
 
@@ -125,17 +145,39 @@ fn list_both(t: &Tree, roots: &[PathBuf; 2], at: usize, rules: &FolderRules) -> 
     (found, out.len(), note)
 }
 
+/// Lists one folder of one side. What goes wrong with a single name doesn't stop
+/// the others, but it is told: a name that was silently left out here would look
+/// as if it was missing, and a mirror removes what is missing.
 fn list_one(dir: &Path, side: usize, rules: &FolderRules, into: &mut Listed, out: &mut BTreeSet<Name>) -> Result<(), String> {
-    let read = std::fs::read_dir(dir).map_err(|e| format!("Can't read {}: {e}", dir.display()))?;
-    for e in read.flatten() {
+    let read = std::fs::read_dir(dir).map_err(|e| fail(dir, e))?;
+    let mut done = Ok(());
+    for e in read {
+        let e = match e {
+            Ok(e) => e,
+            Err(e) => {
+                done = Err(fail(dir, e));
+                continue;
+            }
+        };
         let real = e.file_name();
         let name = real.to_string_lossy().into_owned();
-        let Ok(own) = e.metadata() else { continue };
-        let (hidden, system) = hidden_or_system(&name, &own);
-        let target = if own.is_symlink() { std::fs::metadata(e.path()).ok() } else { None };
-        let link = target.as_ref().is_some_and(|m| m.is_dir());
-        let m = target.unwrap_or(own);
-        let dir = m.is_dir() && !link;
+        let own = match e.metadata() {
+            // Somebody removed it just now.
+            Err(e) if e.kind() == ErrorKind::NotFound => continue,
+            own => own.ok(),
+        };
+        let (hidden, system) = hidden_or_system(&name, own.as_ref());
+        let link = own.as_ref().is_some_and(|m| m.is_symlink());
+        let m = if link { std::fs::metadata(e.path()).ok().or(own) } else { own };
+        let sort = match &m {
+            None => Sort::Unread,
+            Some(m) if m.is_symlink() => Sort::DeadLink,
+            Some(m) if m.is_dir() && link => Sort::FolderLink,
+            Some(m) if m.is_dir() || m.is_file() => Sort::Plain,
+            Some(_) => Sort::Special,
+        };
+        let dir = sort != Sort::FolderLink && m.as_ref().map_or_else(|| e.file_type().is_ok_and(|t| t.is_dir()), |m| m.is_dir());
+        let size = m.as_ref().map_or(0, |m| m.len());
         let skip = (hidden && !rules.hidden_files)
             || (system && !rules.system_files)
             || if dir {
@@ -143,16 +185,16 @@ fn list_one(dir: &Path, side: usize, rules: &FolderRules, into: &mut Listed, out
             } else {
                 (rules.use_include && !rules.include.trim().is_empty() && !matches(&rules.include, &name))
                     || (rules.use_exclude && matches(&rules.exclude, &name))
-                    || (rules.skip_big && m.len() > rules.big_bytes)
+                    || (rules.skip_big && size > rules.big_bytes)
             };
         let key = (!dir, name.to_lowercase(), if cfg!(windows) { OsString::new() } else { real.clone() });
         if skip {
             out.insert(key);
         } else {
-            into.entry(key).or_default()[side] = Some(Meta { name: real, size: m.len(), time: m.modified().ok(), link });
+            into.entry(key).or_default()[side] = Some(Meta { name: real, size, time: m.and_then(|m| m.modified().ok()), sort });
         }
     }
-    Ok(())
+    done
 }
 
 impl Tree {
@@ -162,8 +204,9 @@ impl Tree {
             if !p.is_dir() {
                 return Err(format!("The folder does not exist: {}", p.display()));
             }
+            std::fs::read_dir(p).map_err(|e| fail(p, e))?;
         }
-        let here = Some(Meta { name: OsString::new(), size: 0, time: None, link: false });
+        let here = Some(Meta { name: OsString::new(), size: 0, time: None, sort: Sort::Plain });
         let root = Item {
             name: String::new(),
             rel: PathBuf::new(),
@@ -183,21 +226,26 @@ impl Tree {
     fn walk(&mut self, roots: &[PathBuf; 2], at: usize, rules: &FolderRules, prog: &Progress) -> Result<(), String> {
         let (found, left_out, note) = list_both(self, roots, at, rules);
         self.left_out += left_out;
-        self.items[at].note = note;
+        // Where one side couldn't be read, nobody knows what is missing there.
+        let doubt = note.is_some() || (self.items[at].state == State::Unknown && self.items[at].side.iter().any(Option::is_none));
+        self.items[at].note = note.or(self.items[at].note.take());
         for ((file, ..), side) in found {
             if prog.stopped() {
                 return Err("Stopped.".into());
             }
             prog.done.fetch_add(1, Ordering::Relaxed);
             let name = side.iter().flatten().next().unwrap().name.to_string_lossy().into_owned();
+            let alone = side.iter().any(Option::is_none);
             let state = match &side {
+                _ if doubt => State::Unknown,
                 [Some(_), None] => State::OnlyLeft,
                 [None, _] => State::OnlyRight,
                 _ => State::Unknown,
             };
+            let note = (doubt && alone).then(|| "The folder can't be read on the other side, so this may be there as well.".to_string());
             let id = self.items.len();
             let rel = self.items[at].rel.join(&name);
-            self.items.push(Item { name, rel, dir: !file, side, state, parent: at, kids: vec![], note: None });
+            self.items.push(Item { name, rel, dir: !file, side, state, parent: at, kids: vec![], note });
             self.items[at].kids.push(id);
             if !file {
                 self.walk(roots, id, rules, prog)?;
@@ -256,10 +304,21 @@ impl Tree {
         }
     }
 
-    /// Lists some items again, with everything below them. Returns the places
-    /// of the files that have to be compared.
-    pub fn refresh(&mut self, roots: &[PathBuf; 2], chosen: &[usize], rules: &FolderRules) -> Vec<PathBuf> {
-        let mut again = Vec::new();
+    /// The item at a place on one side, or the deepest folder in the tree that
+    /// leads there.
+    pub fn nearest(&self, side: usize, rel: &Path) -> usize {
+        let mut at = 0;
+        for name in rel.iter() {
+            let is = |k: &&usize| self.items[**k].side[side].as_ref().is_some_and(|m| m.name == name);
+            let Some(k) = self.items[at].kids.iter().find(is) else { break };
+            at = *k;
+        }
+        at
+    }
+
+    /// Lists some items again, with everything below them. The files among them
+    /// have to be compared after that.
+    pub fn refresh(&mut self, roots: &[PathBuf; 2], chosen: &[usize], rules: &FolderRules) {
         for &i in chosen {
             let parent = self.items[i].parent;
             let old = self.items[i].clone();
@@ -287,11 +346,9 @@ impl Tree {
             if it.dir {
                 let _ = self.walk(roots, i, rules, &Progress::default());
             }
-            again.push(self.items[i].rel.clone());
         }
         self.compact();
         self.settle();
-        again
     }
 
     /// Brings the items back into the order of the tree, without the lost ones.
@@ -365,8 +422,15 @@ pub fn compare(pairs: &[Pair], rules: &FolderRules, prog: &Progress, tell: impl 
 
 fn same_files(p: &Pair, rules: &FolderRules) -> Result<bool, String> {
     let ([a, b], [ma, mb]) = (&p.paths, &p.meta);
-    if ma.link || mb.link {
-        return Ok(ma.link && mb.link && std::fs::read_link(a).ok() == std::fs::read_link(b).ok());
+    if ma.sort.is_link() || mb.sort.is_link() {
+        return Ok(ma.sort.is_link() && mb.sort.is_link() && std::fs::read_link(a).ok() == std::fs::read_link(b).ok());
+    }
+    for (m, p) in [(ma, a), (mb, b)] {
+        match m.sort {
+            Sort::Special => return Err(format!("{} is a pipe, a socket or a device, so it can't be compared.", p.display())),
+            Sort::Unread => return Err(format!("Can't read {}. You may not have the right to do so.", p.display())),
+            _ => {}
+        }
     }
     let near = match (ma.time, mb.time) {
         (Some(x), Some(y)) => x.duration_since(y).unwrap_or_else(|e| e.duration()).as_secs() <= NEAR,
@@ -431,7 +495,7 @@ fn same_by_rules(path: &Path, a: &str, b: &str, rules: &Rules) -> bool {
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use crate::disk::tests::{folder, put};
+    use crate::testing::{folder, put};
 
     /// Two folders with one of everything.
     pub fn both() -> [PathBuf; 2] {
@@ -444,6 +508,10 @@ pub mod tests {
         put(l.join("new/deep/a.txt"), "a");
         put(r.join("gone.txt"), "g");
         put(r.join(".hidden"), "h");
+        // Windows doesn't go by the name.
+        if cfg!(windows) {
+            assert!(std::process::Command::new("attrib").arg("+h").arg(r.join(".hidden")).status().unwrap().success());
+        }
         [l, r]
     }
 
@@ -520,12 +588,20 @@ pub mod tests {
         std::fs::remove_file(roots[1].join("gone.txt")).unwrap();
         let at = |t: &Tree, n: &str| t.items.iter().position(|i| i.rel == Path::new(n)).unwrap();
         let chosen = [at(&t, "sub"), at(&t, "gone.txt")];
-        assert_eq!(t.refresh(&roots, &chosen, &rules), [PathBuf::from("sub")]);
+        t.refresh(&roots, &chosen, &rules);
         finish(&mut t, &roots, &rules);
-        assert_eq!((state(&t, "sub/edit.txt"), state(&t, "sub/more/b.txt"), state(&t, "sub")), (State::Same, State::OnlyRight, State::Modified));
+        assert_eq!(
+            (state(&t, "sub/edit.txt"), state(&t, "sub/more/b.txt"), state(&t, "sub")),
+            (State::Same, State::OnlyRight, State::Modified)
+        );
         assert!(!t.items.iter().any(|i| i.name == "gone.txt"));
         assert!(t.items.iter().enumerate().skip(1).all(|(i, it)| it.parent < i && t.items[it.parent].kids.contains(&i)));
         assert_eq!(t.below(at(&t, "sub")).len(), 4);
+        assert_eq!(
+            (t.nearest(1, Path::new("sub/more/b.txt")), t.nearest(0, Path::new("sub/more/b.txt"))),
+            (at(&t, "sub/more/b.txt"), at(&t, "sub"))
+        );
+        assert_eq!(t.nearest(0, Path::new("nowhere/x")), 0);
     }
 
     #[test]
@@ -551,5 +627,24 @@ pub mod tests {
         }
         let t = scan(&roots, &FolderRules::default());
         assert_eq!((t.items.len(), state(&t, "a/loop"), state(&t, "a")), (4, State::Same, State::Same));
+    }
+
+    /// Reading a pipe waits until somebody writes into it, which may be never.
+    #[cfg(unix)]
+    #[test]
+    fn pipes_and_dead_links() {
+        let root = folder("special");
+        let roots = [root.join("l"), root.join("r")];
+        for r in &roots {
+            put(r.join("a.txt"), "a");
+            assert!(std::process::Command::new("mkfifo").arg(r.join("pipe")).status().unwrap().success());
+            std::os::unix::fs::symlink("/no/such/place", r.join("dead")).unwrap();
+        }
+        std::os::unix::fs::symlink("/no/such/place", roots[0].join("changed")).unwrap();
+        std::os::unix::fs::symlink("/another/place", roots[1].join("changed")).unwrap();
+        let t = scan(&roots, &FolderRules::default());
+        assert_eq!((state(&t, "a.txt"), state(&t, "pipe")), (State::Same, State::Unknown));
+        assert_eq!((state(&t, "dead"), state(&t, "changed")), (State::Same, State::Modified));
+        assert!(t.items.iter().find(|i| i.name == "pipe").unwrap().note.as_ref().unwrap().contains("a pipe"));
     }
 }

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- What software centers show about the program. -->
+<component type="desktop-application">
+  <id>io.github.rwin_exe.sidewise</id>
+  <name>Sidewise</name>
+  <summary>Compare and merge files and folders side by side</summary>
+  <summary xml:lang="de">Dateien und Ordner nebeneinander vergleichen und zusammenführen</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <developer id="io.github.rwin_exe">
+    <name>rWin-exe</name>
+  </developer>
+  <description>
+    <p>Sidewise shows what changed between two files or folders and copies changes across. It joins two edited versions of the same file and works as a merge tool for Git.</p>
+    <p xml:lang="de">Sidewise zeigt, was sich zwischen zwei Dateien oder Ordnern geändert hat, und überträgt Änderungen. Es führt zwei bearbeitete Fassungen einer Datei zusammen und arbeitet als Merge-Werkzeug für Git.</p>
+    <p>Everything stays on this computer; the program never goes online.</p>
+    <p xml:lang="de">Alles bleibt auf diesem Rechner; das Programm geht nie ins Netz.</p>
+  </description>
+  <launchable type="desktop-id">sidewise.desktop</launchable>
+  <provides>
+    <binary>sidewise</binary>
+    <mediatype>application/x-sidewise</mediatype>
+  </provides>
+  <url type="homepage">https://github.com/rWin-exe/sidewise</url>
+  <url type="bugtracker">https://github.com/rWin-exe/sidewise/issues</url>
+  <content_rating type="oars-1.1"/>
+</component>

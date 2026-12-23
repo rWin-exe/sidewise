@@ -1,0 +1,73 @@
+# Checks every change on all systems that Sidewise is made for.
+name: Tests
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # A newer one may ask for other things; change the number to try it.
+  RUST: "1.97.0"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  test:
+    name: ${{ matrix.system }}
+    # Changes from a branch of this repository were checked when they were pushed.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: Linux, runner: ubuntu-latest }
+          - { system: Windows, runner: windows-latest }
+          - { system: macOS, runner: macos-latest }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST" --profile minimal --component clippy --component rustfmt
+          rustup default "$RUST"
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: tests-${{ runner.os }}-${{ env.RUST }}-${{ hashFiles('Cargo.lock', 'Cargo.toml') }}
+      - name: Check the formatting
+        if: runner.os == 'Linux'
+        run: cargo fmt --check
+      - name: Look for doubtful code
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Run the tests
+        run: cargo test --locked
+      # DirectX takes the graphics card away when its driver is updated or hangs.
+      - name: Go on without the graphics card
+        if: runner.os == 'Windows'
+        env:
+          SIDEWISE_ROBOT: type // typed before; lose; type  and after
+        run: |
+          cargo run --locked -- --screenshot lost.png --example 2>&1 | tee said.txt
+          grep "opened again" said.txt
+      - uses: actions/upload-artifact@v6
+        if: runner.os == 'Windows'
+        with:
+          name: lost-graphics-card
+          path: lost.png
+          if-no-files-found: error

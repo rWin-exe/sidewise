@@ -61,28 +61,58 @@ fn general(ui: &mut Ui, s: &mut Settings) {
         widgets::choice(ui, &mut s.look, l, t);
     }
     widgets::heading(ui, "Files");
-    widgets::option(ui, &mut s.watch, "Read files again when another program changes them", "Only while you have no unsaved changes there. Otherwise you are asked.");
+    widgets::option(
+        ui,
+        &mut s.watch,
+        "Read files again when another program changes them",
+        "Only while you have no unsaved changes there. Otherwise you are asked.",
+    );
     widgets::option(ui, &mut s.keep_old, "Keep the old version when saving", "As a second file with .bak at the end of its name.");
-    widgets::option(ui, &mut s.trash_replaced, "Put files that get replaced into the trash", "When folders are copied, so that you can bring them back.");
+    widgets::option(
+        ui,
+        &mut s.trash_replaced,
+        "Put files that get replaced into the trash",
+        "When folders are copied, so that you can bring them back.",
+    );
     widgets::heading(ui, "Keys");
     widgets::option(ui, &mut s.tab_moves, "The Tab key goes to the next side", "Instead of writing a tab into the text.");
 }
 
+fn slider<N: egui::emath::Numeric>(ui: &mut Ui, v: &mut N, range: std::ops::RangeInclusive<N>, name: &str) {
+    let pal = theme::of(ui);
+    ui.scope(|ui| {
+        let look = ui.visuals_mut();
+        look.selection.bg_fill = pal.accent;
+        for w in [&mut look.widgets.hovered, &mut look.widgets.active, &mut look.widgets.inactive] {
+            w.fg_stroke = Stroke::new(2.0_f32, pal.accent);
+        }
+        ui.add(Slider::new(v, range).show_value(false)).accessible_name(name);
+    });
+}
+
 fn text(ui: &mut Ui, s: &mut Settings) {
     widgets::heading(ui, "Size");
-    egui::Grid::new("sizes").num_columns(2).spacing([20.0, 8.0]).show(ui, |ui| {
+    egui::Grid::new("sizes").num_columns(3).spacing([20.0, 8.0]).show(ui, |ui| {
         ui.label("Text size");
-        ui.add(Slider::new(&mut s.font_size, 8.0..=32.0).step_by(1.0));
+        slider(ui, &mut s.font_size, 8.0..=32.0, "Text size");
+        s.font_size = s.font_size.round();
+        ui.add(DragValue::new(&mut s.font_size).range(8.0..=32.0).max_decimals(0)).accessible_name("Text size");
         ui.end_row();
         ui.label("Width of a tab");
-        ui.add(Slider::new(&mut s.tab_size, 1..=16).suffix(" letters"));
+        slider(ui, &mut s.tab_size, 1..=16, "Width of a tab");
+        ui.add(DragValue::new(&mut s.tab_size).range(1..=16).suffix(" letters")).accessible_name("Width of a tab");
         ui.end_row();
     });
     widgets::heading(ui, "Reading");
     widgets::option(ui, &mut s.sync_scroll, "Scroll all sides together", "");
     widgets::option(ui, &mut s.wrap, "Wrap long lines", "");
     widgets::option(ui, &mut s.show_spaces, "Show spaces and tabs", "");
-    widgets::option(ui, &mut s.collapse_on_open, "Fold equal lines when a comparison opens", "Only the changes and a few lines around them stay visible.");
+    widgets::option(
+        ui,
+        &mut s.collapse_on_open,
+        "Fold equal lines when a comparison opens",
+        "Only the changes and a few lines around them stay visible.",
+    );
 }
 
 fn compare(ui: &mut Ui, s: &mut Settings) {
@@ -98,12 +128,13 @@ fn compare(ui: &mut Ui, s: &mut Settings) {
 fn colors(ui: &mut Ui, s: &mut Settings) {
     widgets::heading(ui, "Differences");
     let c = &mut s.colors;
-    egui::Grid::new("colors").num_columns(4).spacing([18.0, 10.0]).show(ui, |ui| {
+    egui::Grid::new("colors").num_columns(5).spacing([18.0, 10.0]).show(ui, |ui| {
         for (name, v) in [("Changed", &mut c.modified), ("New", &mut c.inserted), ("Missing", &mut c.missing), ("Moved", &mut c.moved)] {
             ui.label(name);
             let mut rgb = [v[0], v[1], v[2]];
-            ui.color_edit_button_srgb(&mut rgb);
-            ui.add(Slider::new(&mut v[3], 20..=200).show_value(false).text("strength"));
+            ui.color_edit_button_srgb(&mut rgb).accessible_name(format!("Color for “{name}”"));
+            slider(ui, &mut v[3], 20..=200, &format!("Strength of “{name}”"));
+            ui.label("strength");
             *v = [rgb[0], rgb[1], rgb[2], v[3]];
             // How it looks behind text, on light and on dark paper.
             let (r, _) = ui.allocate_exact_size(vec2(150.0, 24.0), Sense::hover());
@@ -137,6 +168,7 @@ fn folders(ui: &mut Ui, s: &mut Settings) {
     widgets::heading(ui, "List");
     widgets::option(ui, &mut s.expand_changed, "Open folders with changes after comparing", "");
     ui.horizontal(|ui| {
+        ui.set_min_height(28.0);
         let mut some = s.expand_levels > 0;
         if widgets::check(ui, &mut some, "Open only the first").changed() {
             s.expand_levels = if some { 2 } else { 0 };
@@ -154,7 +186,11 @@ fn folders(ui: &mut Ui, s: &mut Settings) {
 fn filters(ui: &mut Ui, f: &mut FolderRules) {
     let soft = theme::of(ui).soft;
     ui.add_space(8.0);
-    ui.label(RichText::new("Separate several patterns with a semicolon. The star stands for any letters, for example *.cs; *.xml").size(12.0).color(soft));
+    ui.label(
+        RichText::new("Separate several patterns with a semicolon. The star stands for any letters, for example *.cs; *.xml")
+            .size(12.0)
+            .color(soft),
+    );
     let mut usual = false;
     for (on, text, name, hint) in [
         (&mut f.use_include, &mut f.include, "Only these files", "*.*"),
@@ -165,11 +201,14 @@ fn filters(ui: &mut Ui, f: &mut FolderRules) {
         ui.horizontal(|ui| {
             widgets::check(ui, on, name);
             if name != "Only these files" && text.is_empty() {
-                ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| usual |= widgets::link(ui, "Fill in the usual ones").clicked());
+                ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                    usual |= widgets::link(ui, "Fill in the usual ones").clicked()
+                });
             }
         });
-        let field = ui.add_enabled(*on, TextEdit::singleline(text).hint_text(hint).desired_width(f32::INFINITY));
-        spots::note(format_args!("{name}:"), field.rect);
+        ui.add_enabled_ui(*on, |ui| {
+            widgets::field(ui, TextEdit::singleline(text).hint_text(hint).desired_width(f32::INFINITY), &format!("{name}:"));
+        });
     }
     if usual {
         for (text, all) in [(&mut f.exclude, USUAL_FILES), (&mut f.exclude_folders, USUAL_FOLDERS)] {
@@ -184,6 +223,7 @@ fn filters(ui: &mut Ui, f: &mut FolderRules) {
         widgets::option(ui, &mut f.system_files, "Include system files", "");
     }
     ui.horizontal(|ui| {
+        ui.set_min_height(28.0);
         widgets::check(ui, &mut f.skip_big, "Leave out files larger than");
         let mut mb = f.big_bytes as f64 / 1_048_576.0;
         if ui.add_enabled(f.skip_big, DragValue::new(&mut mb).range(0.1..=100_000.0).speed(0.5).suffix(" MB")).changed() {
@@ -196,7 +236,9 @@ fn filters(ui: &mut Ui, f: &mut FolderRules) {
 fn standard(s: &mut Settings, page: Page) {
     let d = Settings::default();
     match page {
-        Page::General => (s.look, s.watch, s.keep_old, s.trash_replaced, s.tab_moves) = (d.look, d.watch, d.keep_old, d.trash_replaced, d.tab_moves),
+        Page::General => {
+            (s.look, s.watch, s.keep_old, s.trash_replaced, s.tab_moves) = (d.look, d.watch, d.keep_old, d.trash_replaced, d.tab_moves)
+        }
         Page::Text => {
             (s.font_size, s.tab_size, s.sync_scroll) = (d.font_size, d.tab_size, d.sync_scroll);
             (s.wrap, s.show_spaces, s.collapse_on_open) = (d.wrap, d.show_spaces, d.collapse_on_open);
@@ -220,7 +262,7 @@ impl App {
         let Some(mut o) = self.options.take() else { return };
         let answer = widgets::dialog(ctx, "Options", 660.0, |ui| {
             let pal = theme::of(ui);
-            let height = (ctx.screen_rect().height() - 210.0).clamp(200.0, 520.0);
+            let height = (ctx.content_rect().height() - 210.0).clamp(200.0, 520.0);
             ui.horizontal_top(|ui| {
                 ui.vertical(|ui| {
                     ui.set_width(150.0);
@@ -229,11 +271,14 @@ impl App {
                     for (page, icon, name) in PAGES {
                         let on = o.page == page;
                         let (r, resp) = ui.allocate_exact_size(vec2(146.0, 30.0), Sense::click());
-                        resp.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, on, name));
+                        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, on, name));
                         spots::note(format_args!("page {name}"), r);
                         let ink = if on { pal.accent } else { pal.ink };
-                        if on || resp.hovered() || resp.has_focus() {
+                        if on || resp.hovered() {
                             ui.painter().rect_filled(r, 6.0, if on { pal.accent_soft } else { pal.hover });
+                        }
+                        if resp.has_focus() {
+                            widgets::ring(ui, r, 6);
                         }
                         icons::draw(ui.painter(), Rect::from_center_size(pos2(r.left() + 18.0, r.center().y), vec2(16.0, 16.0)), icon, ink);
                         ui.painter().text(pos2(r.left() + 34.0, r.center().y), Align2::LEFT_CENTER, name, theme::text(13.0), ink);
@@ -244,21 +289,24 @@ impl App {
                 });
                 ui.add_space(8.0);
                 ui.vertical(|ui| {
-                    ScrollArea::vertical().id_salt(o.page as usize).max_height(height).min_scrolled_height(height).auto_shrink(false).show(ui, |ui| {
-                        let s = &mut o.st;
-                        match o.page {
-                            Page::General => general(ui, s),
-                            Page::Text => text(ui, s),
-                            Page::Compare => compare(ui, s),
-                            Page::Colors => colors(ui, s),
-                            Page::Folders => folders(ui, s),
-                            Page::Filters => filters(ui, &mut s.folders),
-                        }
-                        ui.add_space(12.0);
-                        if widgets::link(ui, "Standard values for this page").clicked() {
-                            standard(s, o.page);
-                        }
-                    });
+                    ScrollArea::vertical().id_salt(o.page as usize).max_height(height).min_scrolled_height(height).auto_shrink(false).show(
+                        ui,
+                        |ui| {
+                            let s = &mut o.st;
+                            match o.page {
+                                Page::General => general(ui, s),
+                                Page::Text => text(ui, s),
+                                Page::Compare => compare(ui, s),
+                                Page::Colors => colors(ui, s),
+                                Page::Folders => folders(ui, s),
+                                Page::Filters => filters(ui, &mut s.folders),
+                            }
+                            ui.add_space(12.0);
+                            if widgets::link(ui, "Standard values for this page").clicked() {
+                                standard(s, o.page);
+                            }
+                        },
+                    );
                 });
             });
             widgets::answers(ui, &["Cancel", "OK"])
@@ -268,9 +316,8 @@ impl App {
             Some(1) => {
                 // What was compared meanwhile stays, everything else is new.
                 let (was, new) = (std::mem::take(&mut self.st), &mut o.st);
-                (new.recent, new.past_files, new.past_folders, new.place) = (was.recent, was.past_files, was.past_folders, was.place);
+                (new.recent, new.past_files, new.past_folders) = (was.recent, was.past_files, was.past_folders);
                 self.st = o.st;
-                self.st.save();
             }
             Some(_) => {}
         }

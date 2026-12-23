@@ -14,10 +14,11 @@ struct Screens {
 
 impl Dispatch<wl_registry::WlRegistry, ()> for Screens {
     fn event(_: &mut Self, r: &wl_registry::WlRegistry, e: wl_registry::Event, _: &(), _: &Connection, q: &QueueHandle<Self>) {
-        if let wl_registry::Event::Global { name, interface, version } = e {
-            if interface == "wl_output" && version >= 2 {
-                r.bind::<wl_output::WlOutput, _, _>(name, 2, q, ());
-            }
+        if let wl_registry::Event::Global { name, interface, version } = e
+            && interface == "wl_output"
+            && version >= 2
+        {
+            r.bind::<wl_output::WlOutput, _, _>(name, 2, q, ());
         }
     }
 }

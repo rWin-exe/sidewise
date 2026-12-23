@@ -2,7 +2,7 @@
 //! the window while they are open.
 use eframe::egui;
 use std::path::PathBuf;
-use std::sync::mpsc::{channel, Receiver, TryRecvError};
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Want {

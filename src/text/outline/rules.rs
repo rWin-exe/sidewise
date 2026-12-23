@@ -1,5 +1,5 @@
 //! Reads style sheets: every rule with the selector in front of it.
-use super::{Part, DEEPEST};
+use super::{DEEPEST, Part};
 use crate::text::syntax::{Highlight, Tok};
 
 pub fn read(lines: &[String], colors: &Highlight) -> Vec<Part> {
@@ -92,6 +92,9 @@ mod tests {
     #[test]
     fn style_sheets() {
         let s = "@import \"a\";\nbody,\n  p > a[href=\"{\"] { color: red; b: url(data:a;b) }\n// a { b\n@media (max-width: 9px) {\n  .a-#{$b} { c: d } /* { */\n}\n.z{}";
-        assert_eq!(list("CSS", s), ["rule body, p > a[href=\"{\"] 2-3", "rule @media (max-width: 9px) 5-7", ".rule .a-#{$b} 6-6", "rule .z 8-8"]);
+        assert_eq!(
+            list("CSS", s),
+            ["rule body, p > a[href=\"{\"] 2-3", "rule @media (max-width: 9px) 5-7", ".rule .a-#{$b} 6-6", "rule .z 8-8"]
+        );
     }
 }

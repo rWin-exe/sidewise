@@ -117,13 +117,13 @@ fn pair_between<K: std::hash::Hash + Eq>(a: &mut Tree, b: &mut Tree, (ia, ib): (
         let end = ends.pop().unwrap_or(usize::MAX);
         if let Some(j) = a.partner[*i] {
             below = j + 1;
-        } else if let Some(set) = free.get_mut(&key(a, *i)).filter(|_| below < end) {
-            if let Some(j) = set.range(below..end).next().copied() {
-                set.remove(&j);
-                a.partner[*i] = Some(j);
-                b.partner[j] = Some(*i);
-                below = j + 1;
-            }
+        } else if let Some(set) = free.get_mut(&key(a, *i)).filter(|_| below < end)
+            && let Some(j) = set.range(below..end).next().copied()
+        {
+            set.remove(&j);
+            a.partner[*i] = Some(j);
+            b.partner[j] = Some(*i);
+            below = j + 1;
         }
     }
 }
@@ -171,12 +171,15 @@ fn match_parts(a: &mut Tree, b: &mut Tree) {
         pair(a, b, both, true, |t, i| (t.parts[i].what, stem(&t.parts[i].name).to_string()));
         pair(a, b, both, true, |t, i| stem(&t.parts[i].name).to_string());
         // A class or namespace with a new name still holds the same parts.
-        let free = |t: &Tree, l: &[usize]| -> Vec<usize> { l.iter().copied().filter(|i| t.partner[*i].is_none() && !t.inside[*i].is_empty()).collect() };
-        if let ([i], [j]) = (&free(a, &ia)[..], &free(b, &ib)[..]) {
-            if a.parts[*i].what == b.parts[*j].what && alike(a, b, *i, *j) {
-                a.partner[*i] = Some(*j);
-                b.partner[*j] = Some(*i);
-            }
+        let free = |t: &Tree, l: &[usize]| -> Vec<usize> {
+            l.iter().copied().filter(|i| t.partner[*i].is_none() && !t.inside[*i].is_empty()).collect()
+        };
+        if let ([i], [j]) = (&free(a, &ia)[..], &free(b, &ib)[..])
+            && a.parts[*i].what == b.parts[*j].what
+            && alike(a, b, *i, *j)
+        {
+            a.partner[*i] = Some(*j);
+            b.partner[*j] = Some(*i);
         }
         work.extend(ia.iter().filter_map(|i| Some((*i, a.partner[*i]?))));
     }
@@ -207,7 +210,14 @@ fn list(a: &Tree, b: &Tree, i: Option<usize>, j: Option<usize>, rows: &mut Vec<R
     let only_right = |k: usize, rows: &mut Vec<Row>| {
         if b.partner[k].is_none() {
             let p = &b.parts[k];
-            rows.push(Row { name: p.name.clone(), what: p.what, depth: p.depth, state: State::OnlyRight, a: None, b: Some(p.lines.clone()) });
+            rows.push(Row {
+                name: p.name.clone(),
+                what: p.what,
+                depth: p.depth,
+                state: State::OnlyRight,
+                a: None,
+                b: Some(p.lines.clone()),
+            });
             list(a, b, None, Some(k), rows);
         }
     };
@@ -246,6 +256,7 @@ fn list(a: &Tree, b: &Tree, i: Option<usize>, j: Option<usize>, rows: &mut Vec<R
 mod tests {
     use super::super::outline::tests::read;
     use super::*;
+    use crate::testing::random;
 
     fn rows(lang: &str, one: &str, two: &str) -> Vec<String> {
         let lines = |s: &str| -> Vec<String> { s.split('\n').map(String::from).collect() };
@@ -264,13 +275,20 @@ mod tests {
     fn parts_find_their_partner() {
         let one = "class A {\n  int Sum(int a) {\n    if (a) { x(); }\n    return a;\n  }\n  void Old() { }\n  void B()\n  {\n  }\n  int f;\n}\nclass C\n{\n  void Goes() { }\n}";
         let two = "class A {\n  void B()\n  {\n  }\n  int Sum(long a) {\n    return a + 1;\n  }\n  void New() { }\n  int f { get; }\n  void Goes() { }\n}\nclass C\n{\n}";
+        assert_eq!(rows("C#", one, two), ["~A", ".~Sum(int a) → Sum(long a)", ".-Old()", ".=B()", ".+New()", ".~f", "~C", ".>Goes()"]);
         assert_eq!(
-            rows("C#", one, two),
-            ["~A", ".~Sum(int a) → Sum(long a)", ".-Old()", ".=B()", ".+New()", ".~f", "~C", ".>Goes()"]
+            rows(
+                "C#",
+                "class A\n{\n  void B() { }\n  void C() { }\n  void D() { }\n}",
+                "class A\n{\n  void D() { }\n  void B() { }\n  void C() { }\n}"
+            ),
+            ["~A", ".=B()", ".=C()", ".>D()"]
         );
-        assert_eq!(rows("C#", "class A\n{\n  void B() { }\n  void C() { }\n  void D() { }\n}", "class A\n{\n  void D() { }\n  void B() { }\n  void C() { }\n}"), ["~A", ".=B()", ".=C()", ".>D()"]);
         // A new name for the whole changes nothing about the parts.
-        assert_eq!(rows("C#", "namespace A\n{\n  class B { }\n  class C { }\n}", "namespace X\n{\n  class B { }\n  class C { }\n}"), ["~A → X", ".=B", ".=C"]);
+        assert_eq!(
+            rows("C#", "namespace A\n{\n  class B { }\n  class C { }\n}", "namespace X\n{\n  class B { }\n  class C { }\n}"),
+            ["~A → X", ".=B", ".=C"]
+        );
     }
 
     /// Elements without a name are told apart by what they hold.
@@ -292,11 +310,7 @@ mod tests {
     /// Every part of both files has to be in the list exactly once.
     #[test]
     fn nothing_is_lost() {
-        let mut seed = 4u64;
-        let mut rnd = |n: usize| {
-            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-            (seed >> 33) as usize % n
-        };
+        let mut rnd = random(4);
         for round in 0..2000 {
             let mut make = || {
                 let mut depth = 0;
@@ -311,7 +325,8 @@ mod tests {
             let ((a, la), (b, lb)) = (make(), make());
             let Ok(rows) = compare(&a, &b, &la, &lb) else { continue };
             for (side, n) in [(0, a.len()), (1, b.len())] {
-                let mut seen: Vec<usize> = rows.iter().filter_map(|r| if side == 0 { r.a.clone() } else { r.b.clone() }).map(|r| r.start).collect();
+                let mut seen: Vec<usize> =
+                    rows.iter().filter_map(|r| if side == 0 { r.a.clone() } else { r.b.clone() }).map(|r| r.start).collect();
                 seen.sort_unstable();
                 assert_eq!(seen, (0..n).collect::<Vec<_>>(), "round {round}\n{a:?}\n{b:?}");
             }

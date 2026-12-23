@@ -1,5 +1,5 @@
 //! Reads Visual Basic, where words such as "End Sub" close a part.
-use super::{word, Part, DEEPEST};
+use super::{DEEPEST, Part, word};
 
 const BEFORE: [&str; 27] = [
     "public",
@@ -151,7 +151,13 @@ pub fn read(lines: &[String]) -> Vec<Part> {
         if code {
             // A function without a name inside another one has its own end.
             let low = l.trim_end().to_lowercase();
-            let nameless = |k: &str| low.rfind(&format!("{k}(")).is_some_and(|p| low.ends_with(')') && !low[p + k.len()..low.len() - 1].contains(')') && !low[..p].ends_with(|c: char| c.is_alphanumeric()));
+            let nameless = |k: &str| {
+                low.rfind(&format!("{k}(")).is_some_and(|p| {
+                    low.ends_with(')')
+                        && !low[p + k.len()..low.len() - 1].contains(')')
+                        && !low[..p].ends_with(|c: char| c.is_alphanumeric())
+                })
+            };
             if nameless("sub") {
                 open.push(("sub", None));
             } else if nameless("function") {
@@ -159,10 +165,16 @@ pub fn read(lines: &[String]) -> Vec<Part> {
             }
             continue;
         }
-        if let Some((k, what)) = BLOCKS.iter().find(|b| is(key, b.0) && rest.starts_with(|c: char| !matches!(c, '=' | '.' | '(' | ',') && !(b.0 == "type" && mods == 0 && owner.is_some()))) {
+        if let Some((k, what)) = BLOCKS.iter().find(|b| {
+            is(key, b.0)
+                && rest.starts_with(|c: char| !matches!(c, '=' | '.' | '(' | ',') && !(b.0 == "type" && mods == 0 && owner.is_some()))
+        }) {
             let kind = cut(rest);
             // Older versions write "Property Get Name()".
-            let old = *k == "property" && ["get", "let", "set"].iter().any(|g| is(kind.0, g)) && !word(kind.1).is_empty() && !is(word(kind.1), "as");
+            let old = *k == "property"
+                && ["get", "let", "set"].iter().any(|g| is(kind.0, g))
+                && !word(kind.1).is_empty()
+                && !is(word(kind.1), "as");
             let name = match *what {
                 "method" => with_args(rest),
                 "property" if old => format!("{} {}", kind.0, word(kind.1)),
@@ -241,6 +253,9 @@ mod tests {
     #[test]
     fn older_basic() {
         let s = "Private Type Pair\n  a As Long\nEnd Type\nPublic Declare PtrSafe Function Beep Lib \"k\" (ByVal a As Long) As Long\nPublic Property Get Name() As String\n  Name = x\nEnd Property\nPublic Property Let Name(v As String)\nEnd Property\nFunction F()\nEnd Function";
-        assert_eq!(list("Visual Basic", s), ["struct Pair 1-3", "declaration Beep 4-4", "property Get Name 5-7", "property Let Name 8-9", "method F() 10-11"]);
+        assert_eq!(
+            list("Visual Basic", s),
+            ["struct Pair 1-3", "declaration Beep 4-4", "property Get Name 5-7", "property Let Name 8-9", "method F() 10-11"]
+        );
     }
 }

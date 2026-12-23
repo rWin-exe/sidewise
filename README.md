@@ -1,14 +1,32 @@
 # Sidewise
 
+[![Tests](https://github.com/rWin-exe/sidewise/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/rWin-exe/sidewise/actions/workflows/tests.yml)
+
 Compares and merges files and folders side by side. Everything stays on this
 computer; the program never goes online.
 
+## Install
+
+The [releases](https://github.com/rWin-exe/sidewise/releases) have a file for each
+system:
+
+| System | File |
+|---|---|
+| Windows 10 and later | `Sidewise-…-windows-setup.exe`, or the `.zip` to use it without installing anything |
+| macOS 11 and later | `Sidewise-…-macos.dmg`; drag Sidewise to the applications |
+| Debian 12, Ubuntu 22.04 and later | `sidewise_…_amd64.deb`, with `sudo apt install ./sidewise_…_amd64.deb` |
+| Other Linux systems | `Sidewise-…-x86_64.AppImage`; make it executable and start it |
+
+The packages have no paid signature, so the system asks before the first start. On
+Windows choose “More info” and “Run anyway”; on a Mac open the system settings,
+“Privacy & Security”, and choose “Open anyway”.
+
 ## Start
 
-    cargo run --release                          the start page
-    cargo run --release -- LEFT RIGHT            two files or two folders
-    cargo run --release -- LEFT MIDDLE RIGHT     three files
-    cargo run --release -- --help                everything else
+    sidewise                          the start page
+    sidewise LEFT RIGHT               two files or two folders
+    sidewise LEFT MIDDLE RIGHT        three files
+    sidewise --help                   everything else
 
 F1 shows all shortcuts inside the program.
 
@@ -20,20 +38,62 @@ F1 shows all shortcuts inside the program.
     git config --global mergetool.sidewise.cmd 'sidewise --merge "$LOCAL" "$BASE" "$REMOTE" --result "$MERGED"'
     git config --global mergetool.sidewise.trustExitCode true
 
-For this the finished program (`target/release/sidewise`) has to be in a folder
-that is searched for programs, for example `~/.local/bin`.
+On Windows enter these lines in Git Bash; the other command lines read the quotes in
+their own way.
+
+Where the system doesn't find it by its name, write the whole path instead of the
+first `sidewise` between the quotes:
+
+| System | Path |
+|---|---|
+| Windows | `"$LOCALAPPDATA/Programs/Sidewise/sidewise.exe"` |
+| macOS | `/Applications/Sidewise.app/Contents/MacOS/sidewise` |
+
+## Build it
+
+    cargo run --release -- LEFT RIGHT
+
+needs Rust 1.95 or later and what Rust itself asks for: a C compiler on Linux, the
+Xcode command line tools on a Mac, the Visual Studio build tools on Windows. The
+finished program is `target/release/sidewise`.
+
+GitHub runs the tests on all three systems with every push. When something about the
+packages changes, it builds them, installs each one on a fresh computer and starts it
+there. To publish a new version:
+
+1. Raise `version` in `Cargo.toml`, build once and commit both `Cargo` files.
+2. `git tag v0.3.0` and `git push origin v0.3.0`, with that version.
+3. After about a quarter of an hour the packages wait in a draft under “Releases”.
+   Nobody else sees it before you publish it.
 
 ## How it is built
 
 | Place | What it does |
 |---|---|
-| `src/text` | reading and saving texts, comparing, coloring, structure, reports and patches |
+| `src/text` | reading texts, comparing and merging them, coloring, structure, reports and patches |
 | `src/files` | the view of two or three files |
 | `src/folders` | the view of two folders, copying and bringing them in line |
-| `src/app` | menus, tabs, start page, options, windows |
-| `src/robot.rs` | a mouse and keyboard for the tests; not part of the finished program |
+| `src/view.rs` | what every kind of comparison has to offer the window |
+| `src/app` | what the window shows: menus, tabs, start page, options, dialogs |
+| `src/window.rs` | the window itself, and another one when the graphics card stops |
+| `src/widgets.rs`, `src/theme.rs` | buttons, fields and menus that all of them share, and their colors |
+| `src/command.rs` | everything the program can be told to do, and the keys for it |
+| `src/disk.rs` | the only place that changes files |
+| `src/settings.rs` | the options, and how several windows share them |
+| `src/robot.rs`, `src/testing.rs` | a mouse and keyboard for the tests; not part of the finished program |
+| `packaging` | what the packages hold; `packages.yml` in `.github/workflows` makes and tries them |
 
-`cargo test` runs all tests. They only write below `target/test-files`.
+A new kind of comparison implements `Comparison` from `src/view.rs` and gets a
+place in the enum `View` in `src/app.rs`; menus, tabs and closing work with it then.
+
+`cargo test` runs all tests, on all three systems. They only write below
+`target/test-files`. Some of them use random input, and can take longer to find
+more:
+
+    MORE=50 cargo test files::tests               50 times as many texts to compare and merge
+    ROUNDS=10-50 cargo test nothing_breaks        40 other ways to click and type at random
+
+A failure says how to see it again, for example with `ROUNDS=17-18`.
 
 ## License
 
