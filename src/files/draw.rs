@@ -8,7 +8,8 @@ use crate::text::search;
 use crate::theme::{self, Palette, brighter, solid, tint};
 use crate::widgets::{self, Tool, Typed, spots};
 use eframe::egui::{
-    Align2, Color32, CursorIcon, FontId, Mesh, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind, Ui, UiBuilder, Vec2, pos2, vec2,
+    Align2, Color32, CursorIcon, FontId, Mesh, Pos2, Rect, Response, Role, Sense, Shape, Stroke, StrokeKind, Ui, UiBuilder, Vec2,
+    WidgetInfo, pos2, vec2,
 };
 
 const HEAD: f32 = 36.0;
@@ -16,6 +17,8 @@ const GAP: f32 = 54.0;
 const MAP: f32 = 20.0;
 /// Height of the bar for scrolling sideways.
 const BAR: f32 = 10.0;
+/// What the fields with the paths are called.
+const SIDES: [&str; 3] = ["Path of the first file", "Path of the second file", "Path of the third file"];
 /// Edges of a change; this gray shows on light and on dark pages.
 const EDGE: Color32 = Color32::from_rgb(128, 128, 128);
 
@@ -161,6 +164,7 @@ impl FileView {
         let mut menu = None;
         for (p, r) in &texts {
             let resp = ui.interact(*r, self.text_id(*p), Sense::click_and_drag());
+            self.tell(&resp, *p);
             spots::note(format_args!("text {p}"), *r);
             if resp.has_focus() {
                 self.focus = *p;
@@ -225,6 +229,7 @@ impl FileView {
     fn gaps_drag(&mut self, ui: &Ui, a: &Areas) {
         for (l, r, rect) in &a.gaps {
             let resp = ui.interact(*rect, self.id.with(("gap", *l)), Sense::click_and_drag());
+            resp.widget_info(|| WidgetInfo::labeled(Role::Splitter, true, "Width of the sides"));
             spots::note(format_args!("gap {l}"), *rect);
             if resp.hovered() || resp.dragged() {
                 ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal);
@@ -354,6 +359,27 @@ impl FileView {
         }
     }
 
+    /// Tells a screen reader which text this is, and about the line at the cursor.
+    fn tell(&self, resp: &Response, p: usize) {
+        let pane = &self.panes[p];
+        let line = pane.caret.line;
+        resp.widget_info(|| {
+            let mut info = WidgetInfo::labeled(Role::MultilineTextInput, true, pane.name());
+            info.current_text_value = pane.doc.lines.get(line).cloned();
+            info
+        });
+        resp.ctx.accesskit_node_builder(resp.id, |node| {
+            let here = |r: &&Region| r.r[p].contains(&line);
+            let change = self.regions.iter().find(here).map(|r| match r.kind(if p == 2 { 1 } else { 0 }, self.three()) {
+                _ if r.conflict => ", conflict",
+                Kind::Changed => ", changed",
+                Kind::New => ", new",
+                Kind::Missing => ", missing on the other side",
+            });
+            node.set_description(format!("Line {}{}", line + 1, change.unwrap_or_default()));
+        });
+    }
+
     fn head(&mut self, ui: &mut Ui, p: usize, r: Rect, st: &Settings) {
         let pal = theme::of(ui);
         let on = self.focus == p;
@@ -387,10 +413,13 @@ impl FileView {
                 }
                 let id = self.path_id(p);
                 let pane = &mut self.panes[p];
-                let free =
-                    if widgets::can_drop() { "Drop a file here, open one, or just type below" } else { "Open a file, or just type below" };
+                let free = if crate::outside::can_drop() {
+                    "Drop a file here, open one, or just type below"
+                } else {
+                    "Open a file, or just type below"
+                };
                 let hint = pane.title.clone().unwrap_or(free.into());
-                let (field, typed) = widgets::path_field(ui, id, &mut pane.path_text, &hint);
+                let (field, typed) = widgets::path_field(ui, id, &mut pane.path_text, &hint, SIDES[p]);
                 spots::note(format_args!("path {p}"), field.rect);
                 match typed {
                     Some(Typed::Path(path)) => {
@@ -425,7 +454,7 @@ impl FileView {
         let mut out = None;
         ui.set_min_width(220.0);
         let mut item = |ui: &mut Ui, text: &str, c: Cmd| {
-            if widgets::item(ui, self.can(c), text, c) {
+            if widgets::item(ui, None, self.can(c), text, c) {
                 out = Some(c);
             }
         };
@@ -741,6 +770,7 @@ impl FileView {
 
         let r = Rect::from_min_max(pos2(whole.left() + 1.0, whole.top() + HEAD), whole.max);
         let resp = ui.interact(r, self.id.with("map"), Sense::click_and_drag());
+        resp.widget_info(|| WidgetInfo::labeled(Role::ScrollBar, true, "Overview of the differences"));
         spots::note("map", r);
         let on = ui.painter_at(r);
         let sync = st.sync_scroll;
@@ -822,6 +852,7 @@ impl FileView {
             return;
         }
         let resp: Response = ui.interact(r, self.id.with(("bar", p)), Sense::click_and_drag());
+        resp.widget_info(|| WidgetInfo::labeled(Role::ScrollBar, true, "Scroll sideways"));
         let wide = (r.width() * r.width() / (r.width() + reach)).max(30.0);
         let scale = (r.width() - wide) / reach;
         if resp.dragged() {

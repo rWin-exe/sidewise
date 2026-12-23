@@ -10,6 +10,7 @@ mod files;
 mod folders;
 mod icons;
 mod note;
+mod outside;
 mod paths;
 mod picker;
 #[cfg(any(test, debug_assertions))]
@@ -149,7 +150,7 @@ fn main() {
                 b.with_x11();
             }));
         }
-        desktop::System::Wayland => widgets::DROPS.store(false, Ordering::Relaxed),
+        desktop::System::Wayland => outside::DROPS.store(false, Ordering::Relaxed),
         desktop::System::Only => {}
     }
     let code = Arc::new(AtomicI32::new(0));

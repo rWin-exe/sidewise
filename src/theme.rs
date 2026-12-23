@@ -9,9 +9,13 @@ pub struct Palette {
     pub panel: Color32,
     pub paper: Color32,
     pub line: Color32,
+    /// Around boxes to tick, which have to stand out from the window.
+    pub edge: Color32,
     pub ink: Color32,
     pub soft: Color32,
     pub accent: Color32,
+    /// Words and signs on the accent color.
+    pub on_accent: Color32,
     /// Behind things that are switched on.
     pub accent_soft: Color32,
     pub hover: Color32,
@@ -37,9 +41,11 @@ static LIGHT: Palette = Palette {
     panel: c(0xEEF0F4),
     paper: c(0xFFFFFF),
     line: c(0xDCDFE6),
+    edge: c(0x7F8695),
     ink: c(0x1B1E25),
     soft: c(0x646B78),
     accent: c(0x1F5FD0),
+    on_accent: c(0xFFFFFF),
     accent_soft: c(0xDCE7FB),
     hover: c(0xE4E8EF),
     select: c(0xB4D2FA),
@@ -60,9 +66,11 @@ static DARK: Palette = Palette {
     panel: c(0x292C33),
     paper: c(0x1A1C20),
     line: c(0x383C45),
+    edge: c(0x7C8493),
     ink: c(0xE3E5EA),
     soft: c(0x9BA2AF),
     accent: c(0x6AA8FF),
+    on_accent: c(0x1A1C20),
     accent_soft: c(0x2B3E5C),
     hover: c(0x343841),
     select: c(0x2A4F7C),
@@ -143,6 +151,11 @@ pub fn ink_of(c: [u8; 4], dark: bool) -> Color32 {
     Color32::from_rgb(f(c[0]), f(c[1]), f(c[2]))
 }
 
+/// The color of a difference for a drawing: strong, but not as loud as the pure one.
+pub fn calm(c: [u8; 4], dark: bool) -> Color32 {
+    between(solid(c), ink_of(c, dark), 0.6)
+}
+
 /// Colors for a web page, where nothing can be mixed by hand.
 pub fn web(c: &Colors) -> [String; 3] {
     [c.modified, c.inserted, c.missing].map(|c| format!("#{:02x}{:02x}{:02x}{:02x}", c[0], c[1], c[2], c[3]))
@@ -207,6 +220,7 @@ pub fn begin(ctx: &egui::Context) {
         s.spacing.menu_margin = egui::Margin::same(6);
         s.spacing.interact_size.y = 24.0;
         s.spacing.icon_width = 16.0;
+        s.spacing.icon_spacing = 8.0;
         s.spacing.combo_height = 320.0;
         s.spacing.tooltip_width = 420.0;
         s.interaction.tooltip_delay = 0.4;
@@ -244,6 +258,8 @@ fn visuals(dark: bool) -> egui::Visuals {
     v.popup_shadow = Shadow { offset: [0, 4], blur: 14, spread: 0, color: Color32::from_black_alpha(if dark { 110 } else { 40 }) };
     v.window_shadow = Shadow { offset: [0, 10], blur: 34, spread: 0, color: Color32::from_black_alpha(if dark { 150 } else { 60 }) };
     v.indent_has_left_vline = false;
+    v.slider_trailing_fill = true;
+    v.handle_shape = egui::style::HandleShape::Circle;
     let w = &mut v.widgets;
     for (s, fill, edge, ink) in [
         (&mut w.noninteractive, p.window, p.line, p.ink),
@@ -271,6 +287,34 @@ mod tests {
         assert_eq!(brighter([0, 0, 100, 65]), [0, 0, 150, 65]);
         assert_eq!(brighter([192, 192, 192, 60]), [204, 204, 204, 60]);
         assert_eq!(tint([255, 0, 0, 51]), Color32::from_rgba_premultiplied(51, 0, 0, 51));
+    }
+
+    /// How well one color can be told from another, after the web's WCAG: 4.5 is
+    /// needed for text and 3 for the shapes of controls.
+    fn contrast(a: Color32, b: Color32) -> f32 {
+        let part = |v: u8| {
+            let v = v as f32 / 255.0;
+            if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+        };
+        let light = |c: Color32| 0.2126 * part(c.r()) + 0.7152 * part(c.g()) + 0.0722 * part(c.b()) + 0.05;
+        let (a, b) = (light(a), light(b));
+        a.max(b) / a.min(b)
+    }
+
+    #[test]
+    fn everything_can_be_told_apart() {
+        for p in [&LIGHT, &DARK] {
+            for back in [p.window, p.panel, p.paper] {
+                for (n, ink) in [p.ink, p.soft, p.accent, p.warn, p.danger].into_iter().enumerate() {
+                    assert!(contrast(ink, back) >= 4.5, "text {n}: {}", contrast(ink, back));
+                }
+                assert!(contrast(p.edge, back) >= 3.0, "edge: {}", contrast(p.edge, back));
+            }
+            for (n, ink) in [p.comment, p.text, p.number, p.keyword, p.tag].into_iter().enumerate() {
+                assert!(contrast(ink, p.paper) >= 4.5, "code {n}: {}", contrast(ink, p.paper));
+            }
+            assert!(contrast(p.on_accent, p.accent) >= 4.5);
+        }
     }
 
     #[test]

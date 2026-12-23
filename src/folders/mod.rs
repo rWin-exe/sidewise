@@ -125,6 +125,8 @@ pub struct FolderView {
     /// Bring the cursor into view.
     go: bool,
     grab_focus: bool,
+    /// Why there is nothing to show.
+    pub failed: Option<String>,
     /// Item and depth of each row.
     rows: Vec<(usize, usize)>,
     laid: Option<Laid>,
@@ -172,6 +174,7 @@ impl FolderView {
             first: true,
             go: false,
             grab_focus: true,
+            failed: None,
             rows: vec![],
             laid: None,
             turn: 0,
@@ -244,7 +247,7 @@ impl FolderView {
                 }
                 Ok(Step::Listed(Err(e))) => {
                     self.take_tree(Tree::default());
-                    self.message = Some(Note::warn(e));
+                    self.failed = Some(e);
                 }
                 Ok(Step::Verdict((i, state, note))) => {
                     let it = &mut self.tree.items[i];
@@ -297,6 +300,7 @@ impl FolderView {
         let names = [0, 1].map(|s: usize| self.picked[s].iter().filter_map(|i| rel(*i)).collect::<HashSet<_>>());
         let at = [rel(self.cursor), rel(self.anchor)];
         self.tree = t;
+        self.failed = None;
         let items = &self.tree.items;
         self.picked =
             [0, 1].map(|s| (1..items.len()).filter(|i| items[*i].side[s].is_some() && names[s].contains(&items[*i].rel)).collect());
@@ -786,7 +790,7 @@ impl Comparison for FolderView {
                 self.message = Some("Path copied.".into());
             }
             Cmd::Reveal => {
-                if let Err(e) = crate::widgets::reveal(ctx, &self.here()) {
+                if let Err(e) = crate::outside::reveal(ctx, &self.here()) {
                     self.message = Some(Note::warn(e));
                 }
             }

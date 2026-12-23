@@ -210,14 +210,36 @@ pub fn keys_of(ctx: &Context, cmd: Cmd) -> Option<String> {
     Some(keys_text(ctx, s))
 }
 
+/// What stands on a key. The signs for the arrows are hard to read.
+pub fn key_name(key: Key) -> &'static str {
+    use Key::{ArrowDown, ArrowLeft, ArrowRight, ArrowUp};
+    if matches!(key, ArrowDown | ArrowLeft | ArrowRight | ArrowUp) { key.name() } else { key.symbol_or_name() }
+}
+
 pub fn keys_text(ctx: &Context, s: &Shortcut) -> String {
-    let first = ctx.format_shortcut(&s.keys);
-    s.then.map_or(first.clone(), |k| format!("{first}, {}", k.symbol_or_name()))
+    let first = first_keys(ctx, &s.keys);
+    s.then.map_or(first.clone(), |k| format!("{first}, {}", key_name(k)))
+}
+
+/// "Ctrl+," instead of "Ctrl+Comma".
+pub fn first_keys(ctx: &Context, keys: &KeyboardShortcut) -> String {
+    let all = ctx.format_shortcut(keys);
+    let key = keys.logical_key;
+    all.strip_suffix(key.name()).map_or(all.clone(), |held| format!("{held}{}", key_name(key)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keys_are_called_what_stands_on_them() {
+        let ctx = Context::default();
+        let keys = |cmd| keys_of(&ctx, cmd).unwrap();
+        assert_eq!((keys(Cmd::Options).as_str(), keys(Cmd::Bigger).as_str()), ("Ctrl+,", "Ctrl++"));
+        assert_eq!((keys(Cmd::Next).as_str(), keys(Cmd::Open(0)).as_str()), ("Alt+Down", "Ctrl+O, 1"));
+        assert_eq!((keys(Cmd::Trash).as_str(), keys(Cmd::Keys).as_str()), ("Delete", "F1"));
+    }
 
     #[test]
     fn no_key_means_two_things() {

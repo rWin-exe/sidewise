@@ -36,6 +36,8 @@ struct Desk {
     /// Happens in the next frame.
     drop: Vec<PathBuf>,
     close: bool,
+    /// What a screen reader was told about the last frame.
+    nodes: Vec<(egui::accesskit::NodeId, egui::accesskit::Node)>,
 }
 
 impl Desk {
@@ -56,6 +58,7 @@ impl Desk {
             paste: false,
             drop: vec![],
             close: false,
+            nodes: vec![],
         };
         d.settle();
         d
@@ -102,6 +105,7 @@ impl Desk {
         self.time += 1.0 / 60.0;
         let app = &mut self.app;
         let out = crate::testing::draw(&self.ctx, input, |ui| app.frame(ui));
+        self.nodes = out.platform_output.accesskit_update.map_or(vec![], |u| u.nodes);
         for c in out.platform_output.commands {
             if let OutputCommand::CopyText(text) = c {
                 self.copied.clone_from(&text);
@@ -158,6 +162,20 @@ impl Desk {
 
     fn sees(&self, name: &str) -> bool {
         spots::find(name).is_some()
+    }
+
+    /// Things to click or type into that a screen reader has no words for.
+    fn nameless(&mut self) -> Vec<String> {
+        use egui::accesskit::{Action, Node, Role};
+        self.ctx.enable_accesskit();
+        self.frame();
+        self.frame();
+        let nodes = std::mem::take(&mut self.nodes);
+        // The scroll bars of the library say what they are by their role.
+        let said = |n: &Node| n.role() == Role::ScrollBar || [n.label(), n.value()].iter().flatten().any(|t| !t.trim().is_empty());
+        let use_of = |n: &Node| n.supports_action(Action::Click) || n.supports_action(Action::Focus);
+        let odd = nodes.iter().filter(|(_, n)| use_of(n) && !said(n));
+        odd.map(|(id, n)| format!("{:?} {id:?} at {:?}", n.role(), n.bounds())).collect()
     }
 
     fn message(&self) -> &str {
@@ -659,6 +677,28 @@ fn help_and_paths() {
 }
 
 #[test]
+fn what_is_missing_is_called_by_its_name() {
+    let (mut d, l, r) = Desk::folders();
+    let gone = r.with_file_name("nowhere");
+    // It was given in the place of a folder, so nothing is looked up inside of one.
+    d.app.open(&[l.clone(), gone.clone()]);
+    d.settle();
+    assert_eq!((d.message(), d.tabs().len()), (format!("There is no file or folder “{}”.", gone.display()).as_str(), 1));
+    // A file and a folder still mean the file of the same name in there.
+    d.app.open(&[l.join("same.txt"), r.clone()]);
+    d.settle();
+    assert_eq!((d.tabs().len(), d.text(1).as_str()), (2, "same"));
+    d.go("key Ctrl+W");
+    std::fs::rename(&r, &gone).unwrap();
+    d.go("key F5");
+    let Some(View::Folders(v)) = d.app.front() else { panic!("no folders are in front") };
+    assert_eq!(v.failed.as_deref(), Some(format!("The folder does not exist: {}", r.display()).as_str()));
+    std::fs::rename(&gone, &r).unwrap();
+    d.go("key F5");
+    assert!(d.sees("0 same.txt"));
+}
+
+#[test]
 fn the_structure_leads_to_its_parts() {
     let code = "class A\n{\n    void One()\n    {\n        x();\n    }\n}\n";
     let more = code.replace("x();", "y();").replace("    }\n}\n", "    }\n    void Two()\n    {\n    }\n}\n");
@@ -813,4 +853,32 @@ fn small_windows_work_too() {
             d.go(key).go("key Escape");
         }
     }
+}
+
+/// Whoever can't see the window hears what there is to use.
+#[test]
+fn everything_has_a_name() {
+    let mut all = vec![];
+    let mut look = |d: &mut Desk, what: &str| all.extend(d.nameless().into_iter().map(|n| format!("{what}: {n}")));
+    let (mut d, _) = Desk::files(&["A\nb\nc\nd\ne\n", "a\nb\nc\nd\ne\n", "a\nb\nc\nd\nE\n"]);
+    look(&mut d, "three files");
+    d.go("click New comparison");
+    look(&mut d, "start page");
+    let (mut d, _) = Desk::files(&["class A { void one() {} }\nb", "class A { void two() {} }\nc"]);
+    look(&mut d, "two files");
+    d.go("key Ctrl+H; type b; click tool Outline");
+    look(&mut d, "finding and structure");
+    for page in ["General", "Text", "Comparing", "Colors", "Folders", "Filters"] {
+        d.go(&format!("key Escape; key Ctrl+Comma; click page {page}"));
+        look(&mut d, page);
+    }
+    d.go("key Escape; key F1");
+    look(&mut d, "shortcuts");
+    let (mut d, ..) = Desk::folders();
+    look(&mut d, "folders");
+    d.go("key Ctrl+F; type a");
+    look(&mut d, "finding in folders");
+    d.go("key Escape; click menu View");
+    look(&mut d, "menu");
+    assert!(all.is_empty(), "{} without a name:\n{}", all.len(), all.join("\n"));
 }

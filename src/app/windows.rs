@@ -104,9 +104,8 @@ impl App {
         let Some(mut help) = self.help.take() else { return };
         let answer = if help.keys {
             widgets::dialog(ctx, "Shortcuts", 560.0, |ui| {
-                let field =
-                    ui.add(TextEdit::singleline(&mut help.filter).hint_text("Look for a command or a key").desired_width(f32::INFINITY));
-                spots::note("find a shortcut", field.rect);
+                let hint = "Look for a command or a key";
+                let field = widgets::field(ui, TextEdit::singleline(&mut help.filter).hint_text(hint).desired_width(f32::INFINITY), hint);
                 widgets::take_cursor(ui, &field);
                 ui.add_space(4.0);
                 let height = (ctx.content_rect().height() - 260.0).clamp(160.0, 520.0);
@@ -230,7 +229,7 @@ impl App {
                                 if bad { Icon::Warn } else { Icon::Info },
                                 if bad { pal.warn } else { pal.accent },
                             );
-                            ui.add(egui::Label::new(text.as_str()).wrap());
+                            widgets::announce(&ui.add(egui::Label::new(text.as_str()).wrap()));
                             close = widgets::tool(
                                 ui,
                                 Tool { icon: Icon::Close, label: "", tip: "Close the message", enabled: true, on: false },

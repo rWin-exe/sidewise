@@ -874,7 +874,7 @@ impl Comparison for FileView {
                 }
             }
             Cmd::Reveal => {
-                if let Some(Err(e)) = self.panes[f].doc.path.as_deref().map(|p| crate::widgets::reveal(ctx, p)) {
+                if let Some(Err(e)) = self.panes[f].doc.path.as_deref().map(|p| crate::outside::reveal(ctx, p)) {
                     self.message = Some(Note::warn(e));
                 }
             }

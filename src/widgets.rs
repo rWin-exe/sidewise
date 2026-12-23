@@ -1,16 +1,14 @@
 //! Buttons, dialogs and notices shared by the whole program.
 use crate::command::{Cmd, keys_of};
 use crate::icons::{self, Icon};
-use crate::note::{self, Note};
 use crate::paths;
 use crate::theme;
 use eframe::egui::containers::menu::{MenuButton, MenuConfig};
 use eframe::egui::{
-    self, Align2, Button, Color32, Context, CornerRadius, Frame, Id, Key, Margin, Modal, Modifiers, Popup, PopupCloseBehavior, Rect,
-    Response, RichText, Role, Sense, Stroke, StrokeKind, TextEdit, TextWrapMode, Ui, UiBuilder, WidgetInfo, pos2, vec2,
+    self, Align2, Atom, Atoms, Button, Color32, Context, CornerRadius, Frame, Id, Key, Margin, Modal, Modifiers, Popup, PopupCloseBehavior,
+    Rect, Response, RichText, Role, Sense, Stroke, StrokeKind, TextEdit, TextWrapMode, Ui, UiBuilder, Vec2, WidgetInfo, pos2, vec2,
 };
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::path::PathBuf;
 
 /// Remembers where named things are drawn, so that the robot can click on them.
 #[cfg(any(test, debug_assertions))]
@@ -92,28 +90,190 @@ pub fn tool(ui: &mut Ui, t: Tool) -> Response {
     if t.tip.is_empty() { resp } else { resp.on_hover_text(t.tip) }
 }
 
+/// Draws the accent color around what has the keyboard.
+pub fn ring(ui: &Ui, r: Rect, round: u8) {
+    ui.painter().rect_stroke(r, round, Stroke::new(1.5_f32, theme::of(ui).accent), StrokeKind::Inside);
+}
+
 pub fn link(ui: &mut Ui, t: &str) -> Response {
     let r = ui.add(egui::Link::new(RichText::new(t).color(theme::of(ui).accent)));
     spots::note(t, r.rect);
     r
 }
 
-/// A button that opens a menu below itself. The menu stays while boxes in it are
-/// ticked; its entries close it.
+/// The button for the most likely answer.
+fn main_button(ui: &mut Ui, t: &str, size: Vec2) -> Response {
+    let p = theme::of(ui);
+    let b = Button::new(RichText::new(t).color(p.on_accent)).fill(p.accent).stroke(Stroke::NONE);
+    let r = ui.add(b.min_size(size));
+    if r.has_focus() {
+        ring(ui, r.rect.expand(3.0), 9);
+    }
+    spots::note(t, r.rect);
+    r
+}
+
+/// Shows a field to type into. The name is for those who can't see what it is for.
+pub fn field(ui: &mut Ui, edit: TextEdit, name: &str) -> Response {
+    let r = ui.add(edit).accessible_name(name);
+    if r.has_focus() {
+        ring(ui, r.rect, 6);
+    }
+    spots::note(name, r.rect);
+    r
+}
+
+/// What stands in front of a name and tells whether it counts.
+#[derive(Clone, Copy)]
+pub enum Sign {
+    /// Only keeps the place free, below others that have a sign.
+    Empty,
+    /// One of several ways.
+    Ring(bool),
+    /// Something that is on or off.
+    Tick(bool),
+}
+
+/// Width of a sign, and of the space behind it.
+const SIGN: f32 = 16.0;
+const BEHIND: f32 = 8.0;
+
+impl Sign {
+    fn draw(self, ui: &Ui, r: Rect, hot: bool) {
+        let p = theme::of(ui);
+        let (on, round) = match self {
+            Sign::Empty => return,
+            Sign::Ring(on) => (on, 8),
+            Sign::Tick(on) => (on, 4),
+        };
+        let (fill, edge) = match (on, hot) {
+            (true, _) => (p.accent, p.accent),
+            (_, true) => (p.accent_soft, p.accent),
+            _ => (p.paper, p.edge),
+        };
+        ui.painter().rect(r, round, fill, Stroke::new(1.2_f32, edge), StrokeKind::Inside);
+        match self {
+            Sign::Tick(true) => icons::draw(ui.painter(), r.shrink(1.0), Icon::Tick, p.on_accent),
+            Sign::Ring(true) => _ = ui.painter().circle_filled(r.center(), 3.0, p.on_accent),
+            _ => {}
+        }
+    }
+
+    /// Tells a screen reader what this is and whether it is on.
+    fn tell(self, ui: &Ui, r: &Response, name: &str) {
+        let (role, on) = match self {
+            Sign::Empty => return,
+            Sign::Ring(on) => (Role::RadioButton, on),
+            Sign::Tick(on) => (Role::CheckBox, on),
+        };
+        r.widget_info(|| WidgetInfo::selected(role, ui.is_enabled() && r.enabled(), on, name));
+    }
+}
+
+/// A sign with a name next to it.
+fn signed(ui: &mut Ui, sign: Sign, name: &str) -> Response {
+    let ink = theme::of(ui).ink;
+    let room = (ui.available_width() - SIGN - BEHIND).max(60.0);
+    let words = ui.painter().layout(name.into(), theme::text(13.0), ink, room);
+    let size = vec2(SIGN + BEHIND + words.size().x, words.size().y.max(ui.spacing().interact_size.y));
+    let (r, resp) = ui.allocate_exact_size(size, Sense::click());
+    sign.tell(ui, &resp, name);
+    if ui.is_rect_visible(r) {
+        let at = Rect::from_center_size(pos2(r.left() + SIGN / 2.0, r.center().y), Vec2::splat(SIGN));
+        sign.draw(ui, at, resp.hovered());
+        if resp.has_focus() {
+            ring(ui, at.expand(3.0), if matches!(sign, Sign::Ring(_)) { 11 } else { 6 });
+        }
+        let y = r.center().y - words.size().y / 2.0;
+        ui.painter().galley(pos2(r.left() + SIGN + BEHIND, y), words, ink);
+    }
+    spots::note(name, r);
+    resp
+}
+
+/// A box to tick.
+pub fn check(ui: &mut Ui, on: &mut bool, name: &str) -> Response {
+    let mut r = signed(ui, Sign::Tick(*on), name);
+    if r.clicked() {
+        *on = !*on;
+        r.mark_changed();
+    }
+    r
+}
+
+/// One of several choices.
+pub fn choice<T: PartialEq>(ui: &mut Ui, now: &mut T, this: T, name: &str) -> Response {
+    let r = signed(ui, Sign::Ring(*now == this), name);
+    if r.clicked() {
+        *now = this;
+    }
+    r
+}
+
+/// A setting with an explanation under its name.
+pub fn option(ui: &mut Ui, on: &mut bool, name: &str, more: &str) {
+    check(ui, on, name);
+    if !more.is_empty() {
+        ui.add_space(-3.0);
+        ui.horizontal(|ui| {
+            ui.add_space(SIGN + BEHIND);
+            ui.add(egui::Label::new(RichText::new(more).size(12.0).color(theme::of(ui).soft)).wrap());
+        });
+    }
+}
+
+/// A button that opens a menu below itself.
 pub fn menu<R>(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui) -> R) -> Response {
+    // Each entry knows whether it closes the menu.
     let stays = MenuConfig::new().close_behavior(PopupCloseBehavior::CloseOnClickOutside);
     MenuButton::new(title).config(stays).ui(ui, add).0
 }
 
-/// An entry of a menu with its keys. The menu closes when it is chosen.
-pub fn item(ui: &mut Ui, enabled: bool, text: &str, cmd: Cmd) -> bool {
-    let keys = keys_of(ui.ctx(), cmd).unwrap_or_default();
-    let r = ui.add_enabled(enabled, Button::new(text).shortcut_text(keys).wrap_mode(TextWrapMode::Extend));
-    spots::note(text, r.rect);
-    if r.clicked() {
+/// An entry of a menu, with the keys that do the same.
+pub fn entry(ui: &mut Ui, sign: Option<Sign>, enabled: bool, name: &str, keys: &str) -> Response {
+    let mut parts = Atoms::new(name);
+    if let Some(sign) = sign {
+        parts.push_left(Atom::paint(Vec2::splat(SIGN), move |ui, a| sign.draw(ui, a.rect, false)));
+    }
+    let mut b = Button::new(parts).wrap_mode(TextWrapMode::Extend);
+    if !keys.is_empty() {
+        b = b.shortcut_text(keys);
+    }
+    let r = ui.add_enabled(enabled, b);
+    if let Some(sign) = sign {
+        sign.tell(ui, &r, name);
+    }
+    spots::note(name, r.rect);
+    r
+}
+
+/// An entry for a command. True when it was chosen.
+pub fn item(ui: &mut Ui, sign: Option<Sign>, enabled: bool, text: &str, cmd: Cmd) -> bool {
+    let chosen = entry(ui, sign, enabled, text, &keys_of(ui.ctx(), cmd).unwrap_or_default()).clicked();
+    // Several boxes can be ticked one after the other.
+    if chosen && !matches!(sign, Some(Sign::Tick(_))) {
         ui.close();
     }
-    r.clicked()
+    chosen
+}
+
+/// An entry that switches a setting. The menu stays open for the next one.
+pub fn flag(ui: &mut Ui, on: &mut bool, name: &str) {
+    *on ^= entry(ui, Some(Sign::Tick(*on)), true, name, "").clicked();
+}
+
+/// An entry for one of several choices. True when it was chosen.
+pub fn pick(ui: &mut Ui, on: bool, name: &str) -> bool {
+    let chosen = entry(ui, Some(Sign::Ring(on)), true, name, "").clicked();
+    if chosen {
+        ui.close();
+    }
+    chosen
+}
+
+/// Lets a screen reader say a text whenever it changes.
+pub fn announce(text: &Response) {
+    text.ctx.accesskit_node_builder(text.id, |n| n.set_live(egui::accesskit::Live::Polite));
 }
 
 /// Whether a menu or a list is open. It gets Escape first.
@@ -129,29 +289,50 @@ pub fn divider(ui: &mut Ui) {
 
 /// The strip above a comparison that tells something about it. Returns the
 /// number of the clicked button; the one behind the last is the closing cross.
-/// Some notices stay until something was decided, so they have none (`stays`).
+/// Some notices stay until something was decided: they have no cross, and their
+/// last button is the way on.
 pub fn notice(ui: &mut Ui, warn: bool, stays: bool, text: &str, buttons: &[&str]) -> Option<usize> {
     let p = theme::of(ui);
+    let wide = |t: &str| ui.painter().layout_no_wrap(t.into(), theme::text(13.0), p.ink).size().x;
+    let links: f32 = buttons.iter().map(|b| wide(b) + 14.0).sum();
+    // Without enough room the buttons go below the text.
+    let one_row = wide(text) + links + 90.0 <= ui.available_width();
     let mut out = None;
+    let mut button = |ui: &mut Ui, n: usize| {
+        let main = stays && n + 1 == buttons.len();
+        let r = if main { main_button(ui, buttons[n], vec2(0.0, 24.0)) } else { link(ui, buttons[n]) };
+        if r.clicked() {
+            out = Some(n);
+        }
+        ui.add_space(6.0);
+    };
+    let mut hide = false;
     Frame::NONE.fill(if warn { p.warn_soft } else { p.accent_soft }).inner_margin(Margin::symmetric(10, 3)).show(ui, |ui| {
         ui.horizontal(|ui| {
-            let (r, _) = ui.allocate_exact_size(vec2(17.0, 17.0), Sense::hover());
+            let (r, _) = ui.allocate_exact_size(vec2(17.0, 28.0), Sense::hover());
+            let r = Rect::from_center_size(r.center(), Vec2::splat(17.0));
             icons::draw(ui.painter(), r, if warn { Icon::Warn } else { Icon::Info }, if warn { p.warn } else { p.accent });
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if !stays && tool(ui, Tool { icon: Icon::Close, label: "", tip: "Hide this message", enabled: true, on: false }).clicked() {
-                    out = Some(buttons.len());
+                if !stays {
+                    hide = tool(ui, Tool { icon: Icon::Close, label: "", tip: "Hide this message", enabled: true, on: false }).clicked();
                 }
-                for (n, b) in buttons.iter().enumerate().rev() {
-                    if link(ui, b).clicked() {
-                        out = Some(n);
-                    }
-                    ui.add_space(6.0);
+                if one_row {
+                    ui.spacing_mut().button_padding.y = 2.0;
+                    (0..buttons.len()).rev().for_each(|n| button(ui, n));
                 }
-                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| ui.add(egui::Label::new(text).truncate()));
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| ui.add(egui::Label::new(text).wrap()));
             });
         });
+        if !one_row && !buttons.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().button_padding.y = 2.0;
+                ui.add_space(17.0);
+                (0..buttons.len()).for_each(|n| button(ui, n));
+            });
+            ui.add_space(3.0);
+        }
     });
-    out
+    if hide { Some(buttons.len()) } else { out }
 }
 
 /// A dialog in the middle of the window; everything behind it is out of reach.
@@ -173,20 +354,13 @@ pub fn dialog<R>(ctx: &Context, title: &str, width: f32, add: impl FnOnce(&mut U
 /// The buttons below a dialog, the most likely answer on the right. Enter
 /// presses that one and Escape the first one.
 pub fn answers(ui: &mut Ui, list: &[&str]) -> Option<usize> {
-    let p = theme::of(ui);
     let main = list.len() - 1;
     let mut out = None;
     ui.add_space(12.0);
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        let size = vec2(80.0, 28.0);
         for (n, t) in list.iter().enumerate().rev() {
-            let b = if n == main {
-                egui::Button::new(RichText::new(*t).color(if ui.visuals().dark_mode { p.paper } else { Color32::WHITE }))
-                    .fill(p.accent)
-                    .stroke(Stroke::NONE)
-            } else {
-                egui::Button::new(*t)
-            };
-            let r = ui.add(b.min_size(vec2(80.0, 28.0)));
+            let r = if n == main { main_button(ui, t, size) } else { ui.add(Button::new(*t).min_size(size)) };
             spots::note(t, r.rect);
             if r.clicked() {
                 out = Some(n);
@@ -210,37 +384,11 @@ pub fn heading(ui: &mut Ui, t: &str) {
     ui.label(RichText::new(t).font(theme::bold(13.5)));
 }
 
-/// A box to tick.
-pub fn check(ui: &mut Ui, on: &mut bool, name: &str) -> Response {
-    let r = ui.checkbox(on, name);
-    spots::note(name, r.rect);
-    r
-}
-
-/// One of several choices.
-pub fn choice<T: PartialEq>(ui: &mut Ui, now: &mut T, this: T, name: &str) -> Response {
-    let r = ui.radio_value(now, this, name);
-    spots::note(name, r.rect);
-    r
-}
-
 /// Puts the cursor into a field of a dialog while nothing else has it.
 pub fn take_cursor(ui: &Ui, field: &Response) {
     if ui.memory(|m| m.focused()).is_none() {
         field.request_focus();
     }
-}
-
-/// A setting with an explanation under its name.
-pub fn option(ui: &mut Ui, on: &mut bool, name: &str, more: &str) -> Response {
-    let r = check(ui, on, name);
-    if !more.is_empty() {
-        ui.horizontal(|ui| {
-            ui.add_space(22.0);
-            ui.add(egui::Label::new(RichText::new(more).size(12.0).color(theme::of(ui).soft)).wrap());
-        });
-    }
-    r
 }
 
 /// Fits a path into a width by leaving out its middle.
@@ -276,12 +424,13 @@ pub enum Typed {
 
 /// A field that shows a path and takes another one with Enter. While nobody types,
 /// the middle of a long path is left out, because its end matters most.
-pub fn path_field(ui: &mut Ui, id: Id, text: &mut String, hint: &str) -> (Response, Option<Typed>) {
-    let field = |t| TextEdit::singleline(t).id(id).hint_text(hint).desired_width(f32::INFINITY).align(Align2::LEFT_CENTER);
+pub fn path_field(ui: &mut Ui, id: Id, text: &mut String, hint: &str, name: &str) -> (Response, Option<Typed>) {
+    let edit = |t| TextEdit::singleline(t).id(id).hint_text(hint).desired_width(f32::INFINITY).align(Align2::LEFT_CENTER);
     if !ui.memory(|m| m.has_focus(id)) {
         let font = egui::TextStyle::Body.resolve(ui.style());
-        let mut short = fit_path(ui, text, &font, ui.available_width() - 12.0);
-        let r = ui.add(field(&mut short));
+        let room = ui.available_width() - 2.0 * ui.spacing().button_padding.x - 2.0;
+        let mut short = fit_path(ui, text, &font, room);
+        let r = field(ui, edit(&mut short), name);
         if r.gained_focus() {
             ui.ctx().request_repaint();
         }
@@ -289,7 +438,7 @@ pub fn path_field(ui: &mut Ui, id: Id, text: &mut String, hint: &str) -> (Respon
         let left = r.lost_focus().then_some(Typed::Left);
         return (r, left);
     }
-    let r = ui.add(field(text));
+    let r = field(ui, edit(text), name);
     let done = r.lost_focus().then(|| match ui.input(|i| i.key_pressed(Key::Enter)) && !text.trim().is_empty() {
         true => Typed::Path(paths::typed(text)),
         false => Typed::Left,
@@ -307,7 +456,7 @@ pub fn past_paths(ui: &mut Ui, list: &[PathBuf]) -> Option<PathBuf> {
         for p in list {
             let font = egui::TextStyle::Button.resolve(ui.style());
             let short = fit_path(ui, &p.display().to_string(), &font, 436.0);
-            let r = ui.selectable_label(false, short);
+            let r = entry(ui, None, true, &short, "");
             spots::note(format_args!("past {}", p.display()), r.rect);
             if r.clicked() {
                 out = Some(p.clone());
@@ -315,98 +464,6 @@ pub fn past_paths(ui: &mut Ui, list: &[PathBuf]) -> Option<PathBuf> {
         }
     });
     out
-}
-
-/// Whether files can be dropped into the window; some desktops don't allow it.
-pub static DROPS: AtomicBool = AtomicBool::new(true);
-
-pub fn can_drop() -> bool {
-    DROPS.load(Ordering::Relaxed)
-}
-
-/// Opens a file or folder with the program the desktop uses for it.
-pub fn open_outside(p: &Path) -> Result<(), String> {
-    let mut c = if cfg!(windows) {
-        let mut c = std::process::Command::new("explorer");
-        c.arg(p);
-        c
-    } else {
-        let mut c = std::process::Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" });
-        c.arg(p);
-        c
-    };
-    launch(&mut c)
-}
-
-/// Shows a file in the desktop's file manager. Its answer may take a few seconds,
-/// and the window must not wait for that.
-pub fn reveal(ctx: &Context, p: &Path) -> Result<(), String> {
-    if cfg!(test) || p.is_dir() {
-        return open_outside(p);
-    }
-    let (ctx, p) = (ctx.clone(), p.to_path_buf());
-    std::thread::spawn(move || {
-        if let Err(e) = select_in_file_manager(&p) {
-            note::post(Note::warn(e));
-            ctx.request_repaint();
-        }
-    });
-    Ok(())
-}
-
-#[cfg(windows)]
-fn select_in_file_manager(p: &Path) -> Result<(), String> {
-    use std::os::windows::process::CommandExt;
-    // Explorer reads this by itself and wants quotes around the path alone.
-    let mut arg = std::ffi::OsString::from("/select,\"");
-    arg.push(p);
-    arg.push("\"");
-    launch(std::process::Command::new("explorer").raw_arg(arg))
-}
-
-#[cfg(target_os = "macos")]
-fn select_in_file_manager(p: &Path) -> Result<(), String> {
-    launch(std::process::Command::new("open").arg("-R").arg(p))
-}
-
-/// Most Linux file managers can select a file; if not, its folder is opened.
-#[cfg(not(any(windows, target_os = "macos")))]
-fn select_in_file_manager(p: &Path) -> Result<(), String> {
-    let letter = |b: &u8| if b.is_ascii_alphanumeric() || b"/._-~".contains(b) { (*b as char).to_string() } else { format!("%{b:02X}") };
-    let uri: String = p.as_os_str().as_encoded_bytes().iter().map(letter).collect();
-    let asked = std::process::Command::new("gdbus")
-        .args([
-            "call",
-            "--session",
-            "--timeout",
-            "3",
-            "--dest",
-            "org.freedesktop.FileManager1",
-            "--object-path",
-            "/org/freedesktop/FileManager1",
-        ])
-        .args(["--method", "org.freedesktop.FileManager1.ShowItems"])
-        .arg(format!("['file://{uri}']"))
-        .arg("")
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status();
-    if asked.is_ok_and(|s| s.success()) { Ok(()) } else { open_outside(p.parent().unwrap_or(p)) }
-}
-
-fn launch(c: &mut std::process::Command) -> Result<(), String> {
-    if cfg!(test) {
-        return Ok(());
-    }
-    let quiet = c.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
-    match quiet.spawn() {
-        Ok(mut child) => {
-            // Wait elsewhere, so that no finished program is left behind.
-            std::thread::spawn(move || child.wait());
-            Ok(())
-        }
-        Err(e) => Err(format!("Can't start {}: {e}", c.get_program().display())),
-    }
 }
 
 /// Corners of a panel that touches the bar below it.

@@ -118,7 +118,7 @@ impl App {
         let pal = theme::of(ui);
         let mut choice = None;
         ui.label(RichText::new("What do you want to compare?").font(theme::bold(25.0)));
-        let hint = if widgets::can_drop() {
+        let hint = if crate::outside::can_drop() {
             "You can also drop two files or two folders anywhere in this window."
         } else {
             "You can also copy two files or folders in your file manager and paste them here."
@@ -135,7 +135,7 @@ impl App {
             ui.spacing_mut().item_spacing.x = 14.0;
             let width = ((ui.available_width() - 28.0) / 3.0).max(160.0);
             for (words, color, cmd) in cards {
-                if card(ui, width, words, theme::solid(color), cmd) {
+                if card(ui, width, words, theme::calm(color, ui.visuals().dark_mode), cmd) {
                     choice = Some(Choice::Do(cmd));
                 }
             }

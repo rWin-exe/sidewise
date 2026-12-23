@@ -8,7 +8,8 @@ use crate::theme;
 use crate::widgets::{self, Tool, spots};
 use eframe::egui::text::{LayoutJob, TextFormat};
 use eframe::egui::{
-    Align, Button, Color32, FontId, Frame, Key, Margin, Modifiers, RichText, ScrollArea, Sense, Stroke, TextEdit, Ui, vec2,
+    Align, Button, Color32, FontId, Frame, Key, Margin, Modifiers, RichText, Role, ScrollArea, Sense, Stroke, TextEdit, Ui, WidgetInfo,
+    vec2,
 };
 use regex::Regex;
 
@@ -131,9 +132,8 @@ impl FileView {
                 if ui.memory(|m| m.has_focus(id)) {
                     step = enter(ui);
                 }
-                let field = TextEdit::singleline(&mut self.find.query.text).id(id).hint_text("Find on this side").desired_width(240.0);
-                let field = ui.add(field);
-                spots::note("Find on this side", field.rect);
+                let edit = TextEdit::singleline(&mut self.find.query.text).id(id).hint_text("Find on this side").desired_width(240.0);
+                let field = widgets::field(ui, edit, "Find on this side");
                 if std::mem::take(&mut self.find.grab) {
                     field.request_focus();
                     let end = self.find.query.text.chars().count();
@@ -154,6 +154,7 @@ impl FileView {
                         pal.panel
                     });
                     let r = ui.add(b);
+                    r.widget_info(|| WidgetInfo::selected(Role::CheckBox, true, *on, tip));
                     spots::note(tip, r.rect);
                     if r.on_hover_text(tip).clicked() {
                         *on = !*on;
@@ -195,8 +196,8 @@ impl FileView {
                     ui.add_space(22.0);
                     let id = self.id.with("replace");
                     one |= ui.memory(|m| m.has_focus(id)) && enter(ui).is_some();
-                    let field = ui.add(TextEdit::singleline(&mut self.find.with).id(id).hint_text("Replace with").desired_width(240.0));
-                    spots::note("Replace with", field.rect);
+                    let edit = TextEdit::singleline(&mut self.find.with).id(id).hint_text("Replace with").desired_width(240.0);
+                    widgets::field(ui, edit, "Replace with");
                     let any = !self.find.hits.is_empty();
                     let r = ui.add_enabled(any, Button::new("Replace"));
                     spots::note("Replace", r.rect);
@@ -239,6 +240,7 @@ impl FileView {
                 });
             });
             ui.horizontal(|ui| {
+                ui.set_min_height(28.0);
                 widgets::check(ui, &mut self.outline_hide, "Hide equal parts");
                 ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                     let name = |s: Sort| match s {
@@ -419,7 +421,8 @@ impl FileView {
         if let Some(mut text) = self.goto.take() {
             let last = self.panes[self.focus].doc.lines.len();
             let answer = widgets::dialog(ctx, "Go to line", 300.0, |ui| {
-                let field = ui.add(TextEdit::singleline(&mut text).hint_text(format!("1 to {last}")).desired_width(f32::INFINITY));
+                let edit = TextEdit::singleline(&mut text).hint_text(format!("1 to {last}")).desired_width(f32::INFINITY);
+                let field = widgets::field(ui, edit, "Number of the line");
                 widgets::take_cursor(ui, &field);
                 widgets::answers(ui, &["Cancel", "Go"])
             });
@@ -502,7 +505,7 @@ impl FileView {
             if s.busy {
                 ui.add(egui::Spinner::new().size(13.0).color(pal.soft));
             }
-            ui.label(s.text);
+            widgets::announce(&ui.label(s.text));
             ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                 ui.spacing_mut().button_padding = vec2(7.0, 2.0);
                 let quiet = &mut ui.visuals_mut().widgets.inactive;
@@ -516,10 +519,9 @@ impl FileView {
                     ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
                         ui.set_min_width(150.0);
                         for l in Lang::all() {
-                            if ui.selectable_label(l == lang, l.name()).clicked() {
+                            if widgets::pick(ui, l == lang, l.name()) {
                                 self.panes[self.focus].lang = l;
                                 self.panes[self.focus].colors = None;
-                                ui.close();
                             }
                         }
                     });
@@ -530,11 +532,8 @@ impl FileView {
                 }
                 let menu = widgets::menu(ui, enc.name(), |ui| {
                     for e in Enc::ALL {
-                        let r = ui.selectable_label(e.name() == enc.name(), e.name());
-                        spots::note(e.name(), r.rect);
-                        if r.clicked() {
+                        if widgets::pick(ui, e.name() == enc.name(), e.name()) {
                             self.set_enc(e);
-                            ui.close();
                         }
                     }
                 });
@@ -542,11 +541,8 @@ impl FileView {
                 let menu = widgets::menu(ui, eol_name, |ui| {
                     for e in Eol::ALL {
                         let on = e == eol && !self.panes[self.focus].doc.mixed_ends();
-                        let r = ui.selectable_label(on, e.name());
-                        spots::note(e.name(), r.rect);
-                        if r.clicked() {
+                        if widgets::pick(ui, on, e.name()) {
                             self.set_eol(e);
-                            ui.close();
                         }
                     }
                 });

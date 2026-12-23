@@ -5,7 +5,8 @@ use crate::paths;
 use crate::settings::Look;
 use crate::text::diff::{Detail, Rules};
 use crate::text::syntax::Lang;
-use eframe::egui::{MenuBar, Popup, PopupCloseBehavior, TextWrapMode};
+use crate::widgets::Sign;
+use eframe::egui::{Atom, MenuBar, Popup, PopupCloseBehavior, Role, TextWrapMode, WidgetInfo};
 
 /// The menus while they are being drawn: what stands in them depends on the
 /// comparison in front.
@@ -14,6 +15,8 @@ struct Menu<'a> {
     files: Option<&'a FileView>,
     folders: bool,
     three: bool,
+    /// Some entries of this menu have a sign, so the others leave its place free.
+    signs: bool,
     /// What was chosen.
     out: Option<Cmd>,
     /// A comparison from the list of recent ones.
@@ -27,11 +30,12 @@ impl<'a> Menu<'a> {
             _ => None,
         };
         let folders = matches!(app.front(), Some(View::Folders(_)));
-        Menu { app, files, folders, three: files.is_some_and(|v| v.three()), out: None, again: None }
+        Menu { app, files, folders, three: files.is_some_and(|v| v.three()), signs: false, out: None, again: None }
     }
 
     /// A menu of the bar at the top.
     fn top(&mut self, ui: &mut Ui, name: &str, add: impl FnOnce(&mut Self, &mut Ui)) {
+        self.signs = false;
         let r = widgets::menu(ui, name, |ui| {
             ui.set_min_width(230.0);
             add(self, ui);
@@ -39,32 +43,24 @@ impl<'a> Menu<'a> {
         spots::note(format_args!("menu {name}"), r.rect);
     }
 
-    fn item(&mut self, ui: &mut Ui, text: &str, cmd: Cmd) {
-        if widgets::item(ui, self.app.can(cmd), text, cmd) {
+    fn entry(&mut self, ui: &mut Ui, sign: Option<Sign>, text: &str, cmd: Cmd) {
+        if widgets::item(ui, sign, self.app.can(cmd), text, cmd) {
             self.out = Some(cmd);
         }
     }
 
-    /// The same with a dot in front while it is the current choice.
+    fn item(&mut self, ui: &mut Ui, text: &str, cmd: Cmd) {
+        self.entry(ui, self.signs.then_some(Sign::Empty), text, cmd);
+    }
+
+    /// A command that picks one of several ways.
     fn choice(&mut self, ui: &mut Ui, on: bool, text: &str, cmd: Cmd) {
-        let r = ui.add_enabled_ui(self.app.can(cmd), |ui| ui.radio(on, text)).inner;
-        spots::note(text, r.rect);
-        if r.clicked() {
-            self.out = Some(cmd);
-            ui.close();
-        }
+        self.entry(ui, Some(Sign::Ring(on)), text, cmd);
     }
 
     /// A command that is either on or off.
-    fn switch(&mut self, ui: &mut Ui, mut on: bool, text: &str, cmd: Cmd) {
-        let r = ui.add_enabled_ui(self.app.can(cmd), |ui| ui.checkbox(&mut on, text)).inner;
-        spots::note(text, r.rect);
-        if r.changed() {
-            self.out = Some(cmd);
-        }
-        if let Some(k) = keys_of(ui.ctx(), cmd) {
-            r.on_hover_text(k);
-        }
+    fn switch(&mut self, ui: &mut Ui, on: bool, text: &str, cmd: Cmd) {
+        self.entry(ui, Some(Sign::Tick(on)), text, cmd);
     }
 
     fn file(&mut self, ui: &mut Ui, recent: &[Vec<PathBuf>]) {
@@ -166,6 +162,7 @@ impl<'a> Menu<'a> {
     }
 
     fn view(&mut self, ui: &mut Ui, st: &mut Settings) {
+        self.signs = true;
         if let Some(v) = self.files {
             self.choice(ui, v.layout == Layout::Side, "Side by side", Cmd::Arrange(Layout::Side));
             self.choice(ui, v.layout == Layout::Stack, "One above the other", Cmd::Arrange(Layout::Stack));
@@ -186,7 +183,8 @@ impl<'a> Menu<'a> {
             self.item(ui, "Smaller text", Cmd::Smaller);
             self.item(ui, "Normal text size", Cmd::NormalSize);
             let now = v.panes[v.focus].lang;
-            ui.menu_button("Language", |ui| {
+            let place = Atom::paint(vec2(16.0, 16.0), |_, _| {});
+            ui.menu_button((place, "Language"), |ui| {
                 ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
                     for l in Lang::all() {
                         self.choice(ui, l == now, l.name(), Cmd::Language(l));
@@ -199,18 +197,21 @@ impl<'a> Menu<'a> {
             self.item(ui, "Open all folders", Cmd::ExpandAll);
             self.item(ui, "Close all folders", Cmd::CollapseAll);
             ui.separator();
-            widgets::check(ui, &mut st.hide_same, "Hide equal files");
-            widgets::check(ui, &mut st.hide_empty, "Hide empty folders");
-            widgets::check(ui, &mut st.show_size, "Show sizes");
-            widgets::check(ui, &mut st.show_date, "Show dates");
+            widgets::flag(ui, &mut st.hide_same, "Hide equal files");
+            widgets::flag(ui, &mut st.hide_empty, "Hide empty folders");
+            widgets::flag(ui, &mut st.show_size, "Show sizes");
+            widgets::flag(ui, &mut st.show_date, "Show dates");
             ui.separator();
         }
         for (l, t) in [(Look::System, "Colors like the desktop"), (Look::Light, "Light colors"), (Look::Dark, "Dark colors")] {
-            widgets::choice(ui, &mut st.look, l, t);
+            if widgets::pick(ui, st.look == l, t) {
+                st.look = l;
+            }
         }
     }
 
     fn compare(&mut self, ui: &mut Ui, st: &mut Settings) {
+        self.signs = !self.folders;
         self.item(ui, "Next difference", Cmd::Next);
         self.item(ui, "Previous difference", Cmd::Prev);
         if self.three {
@@ -225,10 +226,12 @@ impl<'a> Menu<'a> {
             return;
         }
         rules(ui, &mut st.rules);
-        widgets::check(ui, &mut st.rules.similar_lines, "Pair similar lines");
+        widgets::flag(ui, &mut st.rules.similar_lines, "Pair similar lines");
         ui.separator();
         for (d, t) in [(Detail::Line, "Mark whole lines"), (Detail::Word, "Mark changed words"), (Detail::Symbol, "Mark changed letters")] {
-            widgets::choice(ui, &mut st.rules.detail, d, t);
+            if widgets::pick(ui, st.rules.detail == d, t) {
+                st.rules.detail = d;
+            }
         }
         ui.separator();
         self.item(ui, "Read again", Cmd::Refresh);
@@ -288,10 +291,10 @@ const ALL_AT_ONCE: [(&str, Cmd); 4] = [
 
 /// What the comparison leaves out, for the menu and the toolbar.
 fn rules(ui: &mut Ui, r: &mut Rules) {
-    widgets::check(ui, &mut r.ignore_spaces, "Ignore spaces");
-    widgets::check(ui, &mut r.ignore_breaks, "Ignore line breaks");
-    widgets::check(ui, &mut r.ignore_case, "Ignore upper and lower case");
-    widgets::check(ui, &mut r.ignore_comments, "Ignore comments");
+    widgets::flag(ui, &mut r.ignore_spaces, "Ignore spaces");
+    widgets::flag(ui, &mut r.ignore_breaks, "Ignore line breaks");
+    widgets::flag(ui, &mut r.ignore_case, "Ignore upper and lower case");
+    widgets::flag(ui, &mut r.ignore_comments, "Ignore comments");
 }
 
 /// The toolbar while it is being drawn.
@@ -358,7 +361,7 @@ impl Bar<'_> {
         let label = if self.wide { "Ignore" } else { "" };
         let tool =
             Tool { icon: Icon::Filter, label, tip: "What the comparison leaves out", enabled: true, on: st.rules.ignores_anything() };
-        panel(ui, tool, PopupCloseBehavior::CloseOnClickOutside, |ui| rules(ui, &mut st.rules));
+        panel(ui, tool, |ui| rules(ui, &mut st.rules));
     }
 
     /// Three files can stand in more ways than one button can tell.
@@ -372,11 +375,9 @@ impl Bar<'_> {
         ];
         let icon = all.iter().find(|x| x.0 == now).map_or(Icon::Three, |x| x.1);
         let tool = Tool { icon, label: "", tip: "How the files are arranged", enabled: true, on: false };
-        panel(ui, tool, PopupCloseBehavior::CloseOnClick, |ui| {
+        panel(ui, tool, |ui| {
             for (l, _, t) in all {
-                let r = ui.radio(now == l, t);
-                spots::note(t, r.rect);
-                if r.clicked() {
+                if widgets::pick(ui, now == l, t) {
                     self.out = Some(Cmd::Arrange(l));
                 }
             }
@@ -400,12 +401,11 @@ impl Bar<'_> {
         };
         let same =
             Tool { icon: Icon::NotEqual, label: label("Only differences"), tip: "Hide equal files", enabled: true, on: st.hide_same };
-        panel(ui, tool, PopupCloseBehavior::CloseOnClick, |ui| {
+        panel(ui, tool, |ui| {
             for (t, cmd) in ALL_AT_ONCE {
-                let r = ui.selectable_label(false, t);
-                spots::note(t, r.rect);
-                if r.clicked() {
+                if widgets::entry(ui, None, true, t, "").clicked() {
                     self.out = Some(cmd);
+                    ui.close();
                 }
             }
         });
@@ -423,9 +423,9 @@ impl Bar<'_> {
 }
 
 /// A button that opens a small panel below itself.
-fn panel(ui: &mut Ui, tool: Tool, close: PopupCloseBehavior, add: impl FnOnce(&mut Ui)) {
+fn panel(ui: &mut Ui, tool: Tool, add: impl FnOnce(&mut Ui)) {
     let r = widgets::tool(ui, tool);
-    Popup::menu(&r).close_behavior(close).show(|ui| {
+    Popup::menu(&r).close_behavior(PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
         ui.set_width(250.0);
         add(ui);
     });
@@ -496,7 +496,7 @@ impl App {
                     }
                     r.context_menu(|ui| {
                         let mut item = |ui: &mut Ui, on: bool, text: &str, cmd: Cmd| {
-                            if ui.add_enabled(on, Button::new(text).wrap_mode(TextWrapMode::Extend)).clicked() {
+                            if widgets::entry(ui, None, on, text, "").clicked() {
                                 (show, out) = (Some(i), Some(cmd));
                                 ui.close();
                             }
@@ -562,7 +562,10 @@ fn tab(ui: &mut Ui, id: Id, icon: Icon, title: &str, on: bool, dot: bool) -> (bo
     let resp = ui.interact(r, id.with("tab"), Sense::click());
     let cross = Rect::from_center_size(pos2(r.right() - 16.0, r.center().y), vec2(20.0, 20.0));
     let x = ui.interact(cross, id.with("close tab"), Sense::click());
-    let over = resp.hovered() || x.hovered();
+    let name = if dot { format!("{title}, not saved") } else { title.to_string() };
+    resp.widget_info(|| WidgetInfo::selected(Role::Tab, true, on, &name));
+    x.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("Close {title}")));
+    let over = resp.hovered() || x.hovered() || resp.has_focus() || x.has_focus();
     if on {
         ui.painter().rect_filled(r, widgets::TOP_ROUND, p.window);
         ui.painter().rect_filled(Rect::from_min_size(pos2(r.left() + 7.0, r.top()), vec2(r.width() - 14.0, 2.0)), 1.0, p.accent);
@@ -580,7 +583,7 @@ fn tab(ui: &mut Ui, id: Id, icon: Icon, title: &str, on: bool, dot: bool) -> (bo
     if dot && !x.hovered() {
         ui.painter().circle_filled(cross.center(), 4.0, p.warn);
     } else if on || over {
-        if x.hovered() {
+        if x.hovered() || x.has_focus() {
             ui.painter().rect_filled(cross, 5.0, p.line);
         }
         icons::draw(ui.painter(), cross.shrink(3.0), Icon::Close, p.soft);

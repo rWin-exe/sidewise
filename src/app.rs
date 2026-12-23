@@ -19,8 +19,8 @@ use crate::theme;
 use crate::view::{Comparison, Event, News, Purpose};
 use crate::widgets::{self, Tool, spots};
 use eframe::egui::{
-    self, Align, Align2, Button, Color32, Context, Event as Input, Frame, Id, Key, Margin, Panel, Pos2, Rect, RichText, ScrollArea, Sense,
-    Stroke, StrokeKind, TextEdit, Ui, ViewportCommand, pos2, vec2,
+    self, Align, Align2, Button, Color32, Context, Event as Input, Frame, Id, Key, KeyboardShortcut, Margin, Panel, Pos2, Rect, RichText,
+    ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, ViewportCommand, pos2, vec2,
 };
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -82,7 +82,7 @@ pub struct App {
     options: Option<options::Pages>,
     help: Option<windows::Help>,
     /// The first key of a shortcut that has two.
-    first_key: Option<(Key, Instant)>,
+    first_key: Option<(KeyboardShortcut, Instant)>,
     /// A text field had the cursor in the last frame.
     field: bool,
     dropped: Option<(Vec<PathBuf>, Instant)>,
@@ -204,6 +204,10 @@ impl App {
             [a, b] if dirs == 2 => What::Folders(vec![some(a), some(b)]),
             // A file and a folder: take the file of the same name inside it.
             [a, b] if dirs == 1 => {
+                let file = if a.is_dir() { b } else { a };
+                if !file.exists() {
+                    return self.say(Note::warn(format!("There is no file or folder “{}”.", file.display())));
+                }
                 let inside = |dir: &PathBuf, file: &PathBuf| some(&dir.join(file.file_name().unwrap_or_default()));
                 What::Files(if a.is_dir() { vec![inside(a, b), some(b)] } else { vec![some(a), inside(b, a)] })
             }
@@ -529,7 +533,7 @@ impl App {
             Event::Compare(what) => drop(self.compare(what)),
             Event::Show(v) => self.add(View::Files(v)),
             Event::Page(page) => {
-                if let Err(e) = widgets::open_outside(&page) {
+                if let Err(e) = crate::outside::open(&page) {
                     self.say(Note::warn(e));
                 }
             }

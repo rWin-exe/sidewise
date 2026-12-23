@@ -1,6 +1,6 @@
 //! Turns keys into commands.
 use super::*;
-use crate::command::{Place, Shortcut, shortcuts};
+use crate::command::{Place, Shortcut, first_keys, key_name, shortcuts};
 use crate::paths;
 
 /// How long the second key of a shortcut may take.
@@ -42,11 +42,11 @@ impl App {
                 continue;
             }
             let next: Vec<&str> =
-                all.iter().filter(|x| x.keys == s.keys && self.here(x.place)).filter_map(|x| x.then).map(|k| k.symbol_or_name()).collect();
+                all.iter().filter(|x| x.keys == s.keys && self.here(x.place)).filter_map(|x| x.then).map(key_name).collect();
             let (last, others) = next.split_last().unwrap();
             let list = if others.is_empty() { last.to_string() } else { format!("{} or {last}", others.join(", ")) };
-            self.first_key = Some((s.keys.logical_key, Instant::now()));
-            return self.say(format!("{} was pressed. Now press {list}.", ctx.format_shortcut(&s.keys)));
+            self.first_key = Some((s.keys, Instant::now()));
+            return self.say(format!("{} was pressed. Now press {list}.", first_keys(ctx, &s.keys)));
         }
         // The key × of the number block is not a key of its own here.
         if list && ctx.input(|i| i.modifiers.alt && i.events.iter().any(|e| matches!(e, Input::Text(t) if t == "*"))) {
@@ -75,7 +75,7 @@ impl App {
     }
 
     /// Completes a shortcut of two keys. The second one works with Ctrl as well.
-    fn second_key(&mut self, ctx: &Context, first: Key, all: &[Shortcut]) {
+    fn second_key(&mut self, ctx: &Context, first: KeyboardShortcut, all: &[Shortcut]) {
         let key = ctx.input_mut(|i| {
             let key = i.events.iter().find_map(|e| match e {
                 Input::Key { key, pressed: true, .. } => Some(*key),
@@ -92,10 +92,10 @@ impl App {
         }
         let Some(key) = key else { return ctx.request_repaint_after(PATIENCE) };
         (self.first_key, self.toast) = (None, None);
-        match all.iter().find(|s| s.keys.logical_key == first && s.then == Some(key) && self.here(s.place)) {
+        match all.iter().find(|s| s.keys == first && s.then == Some(key) && self.here(s.place)) {
             Some(s) => self.run(s.cmd, ctx),
             None if key == Key::Escape => {}
-            None => self.say(format!("Ctrl+{}, {} means nothing here.", first.symbol_or_name(), key.symbol_or_name())),
+            None => self.say(format!("{}, {} means nothing here.", first_keys(ctx, &first), key_name(key))),
         }
     }
 }
