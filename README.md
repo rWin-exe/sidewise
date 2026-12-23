@@ -14,7 +14,7 @@ system:
 |---|---|
 | Windows 10 and later | `Sidewise-…-windows-setup.exe`, or the `.zip` to use it without installing anything |
 | macOS 11 and later | `Sidewise-…-macos.dmg`; drag Sidewise to the applications |
-| Debian 12, Ubuntu 24.04 and later | `sidewise_…_amd64.deb`, with `sudo apt install ./sidewise_…_amd64.deb` |
+| Debian 12, Ubuntu 22.04 and later | `sidewise_…_amd64.deb`, with `sudo apt install ./sidewise_…_amd64.deb` |
 | Other Linux systems | `Sidewise-…-x86_64.AppImage`; make it executable and start it |
 
 The packages have no paid signature, so the system asks before the first start. On
@@ -50,8 +50,9 @@ first `sidewise` between the quotes:
 
     cargo run --release -- LEFT RIGHT
 
-needs Rust 1.95 or later and nothing else. The finished program is
-`target/release/sidewise`.
+needs Rust 1.95 or later and what Rust itself asks for: a C compiler on Linux, the
+Xcode command line tools on a Mac, the Visual Studio build tools on Windows. The
+finished program is `target/release/sidewise`.
 
 GitHub runs the tests on all three systems with every push. When something about the
 packages changes, it builds them, installs each one on a fresh computer and starts it

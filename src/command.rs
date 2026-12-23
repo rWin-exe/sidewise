@@ -235,8 +235,8 @@ mod tests {
     #[test]
     fn keys_are_called_what_stands_on_them() {
         let ctx = Context::default();
-        // Macs have another key for this.
-        let keys = |cmd| keys_of(&ctx, cmd).unwrap().replace("Cmd+", "Ctrl+");
+        // On a Mac two of them have other names.
+        let keys = |cmd| keys_of(&ctx, cmd).unwrap().replace("Cmd+", "Ctrl+").replace("Option+", "Alt+");
         assert_eq!((keys(Cmd::Options).as_str(), keys(Cmd::Bigger).as_str()), ("Ctrl+,", "Ctrl++"));
         assert_eq!((keys(Cmd::Next).as_str(), keys(Cmd::Open(0)).as_str()), ("Alt+Down", "Ctrl+O, 1"));
         assert_eq!((keys(Cmd::Trash).as_str(), keys(Cmd::Keys).as_str()), ("Delete", "F1"));

@@ -30,6 +30,7 @@ VIAddVersionKey "LegalCopyright" "Copyright (c) 2026 rWin-exe, MIT License"
 
 !define MUI_ICON "..\icon.ico"
 !define MUI_UNICON "..\icon.ico"
+!define MUI_WELCOMEFINISHPAGE_BITMAP "side.bmp"
 !define MUI_ABORTWARNING
 !define MUI_FINISHPAGE_RUN "$INSTDIR\sidewise.exe"
 

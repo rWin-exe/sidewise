@@ -85,7 +85,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        system: ["debian:12", "ubuntu:24.04", "ubuntu:26.04", "fedora:latest"]
+        system: ["debian:12", "ubuntu:22.04", "ubuntu:24.04", "ubuntu:26.04", "fedora:latest"]
     runs-on: ubuntu-latest
     container: ${{ matrix.system }}
     timeout-minutes: 15
