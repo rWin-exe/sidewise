@@ -115,6 +115,15 @@ jobs:
           echo "APPIMAGE_EXTRACT_AND_RUN=1" >> "$GITHUB_ENV"
           echo "PROGRAM=$(echo "$PWD"/*.AppImage)" >> "$GITHUB_ENV"
       - run: xvfb-run -a -s "-screen 0 1400x900x24" packaging/check.sh "$PROGRAM" pictures
+      # Most desktops use Wayland today, where the window takes another way.
+      - name: Start it on a Wayland desktop as well
+        if: matrix.system == 'ubuntu:24.04'
+        run: |
+          apt-get install -y --no-install-recommends weston
+          weston --backend=headless-backend.so --socket=wayland-9 --idle-time=0 &
+          trap "kill $!" EXIT
+          sleep 3
+          WAYLAND_DISPLAY=wayland-9 packaging/check.sh "$PROGRAM" pictures/wayland
       - id: name
         run: echo "of=$(echo '${{ matrix.system }}' | tr ':' '-')" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v6
@@ -162,7 +171,8 @@ jobs:
         with: { name: windows }
       - name: Install
         run: |
-          MSYS2_ARG_CONV_EXCL='*' ./Sidewise-*-windows-setup.exe /S
+          setup=$(echo ./Sidewise-*-windows-setup.exe)
+          MSYS2_ARG_CONV_EXCL='*' "$setup" /S
           ls -l "$LOCALAPPDATA/Programs/Sidewise"
           ls -l "$APPDATA/Microsoft/Windows/Start Menu/Programs/Sidewise.lnk"
       - run: packaging/check.sh '"$LOCALAPPDATA/Programs/Sidewise/sidewise.exe"' pictures
