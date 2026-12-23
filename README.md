@@ -62,7 +62,7 @@ packages changes, it builds them, installs each one on a fresh computer and star
 there. To publish a new version:
 
 1. Raise `version` in `Cargo.toml`, build once and commit both `Cargo` files.
-2. `git tag v0.3.0` and `git push origin v0.3.0`, with that version.
+2. `git tag vX.Y.Z` and `git push origin vX.Y.Z`, with that version.
 3. After about a quarter of an hour the packages wait in a draft under “Releases”.
    Nobody else sees it before you publish it.
 
