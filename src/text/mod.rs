@@ -8,3 +8,4 @@ pub mod runs;
 pub mod search;
 pub mod structure;
 pub mod syntax;
+pub mod trace;

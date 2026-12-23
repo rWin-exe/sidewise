@@ -339,12 +339,25 @@ fn pair_lines(a: &[Weighed], b: &[Weighed], effort: &Effort) -> Vec<(usize, usiz
     out
 }
 
+/// Compares two texts to be read: changes with nothing but blank lines between
+/// them count as one.
 pub fn compare(a: Side, b: Side, rules: &Rules, effort: &mut Effort) -> Diff {
+    compare_by(a, b, rules, effort, |k| !k.blank)
+}
+
+/// Compares two texts to be merged: every change stands for itself, because the
+/// one below the blank line may be somebody else's.
+pub fn compare_to_merge(a: Side, b: Side, rules: &Rules, effort: &mut Effort) -> Diff {
+    compare_by(a, b, rules, effort, |_| true)
+}
+
+/// `parts` tells which lines can keep two changes apart when they are equal.
+fn compare_by(a: Side, b: Side, rules: &Rules, effort: &mut Effort, parts: impl Fn(&Key) -> bool) -> Diff {
     let keys = |s: &Side| -> Vec<Key> { s.lines.iter().enumerate().map(|(i, l)| key(l, s.spans_at(i), rules)).collect() };
     let (ka, kb) = (keys(&a), keys(&b));
     let ha: Vec<u64> = ka.iter().map(|k| k.hash).collect();
     let hb: Vec<u64> = kb.iter().map(|k| k.hash).collect();
-    let strong: Vec<bool> = ka.iter().map(|k| !k.blank).collect();
+    let strong: Vec<bool> = ka.iter().map(parts).collect();
     let mut runs = match_runs(&ha, &hb, &strong, effort);
     runs.push((ha.len(), hb.len(), 0));
     slide(&mut runs, &ha, &hb, a.lines, b.lines);
@@ -469,9 +482,13 @@ fn slide(runs: &mut Vec<Run>, ha: &[u64], hb: &[u64], ta: &[String], tb: &[Strin
             (true, false) => (hb, tb, b),
             _ => continue,
         };
-        // Runs keep one line at least, or two blocks would become one.
-        let up = (1..p.2.min(MAX_SLIDE)).take_while(|d| h[r.start - d] == h[r.end - d]).count() as isize;
-        let down = (0..q.2.saturating_sub(1).min(MAX_SLIDE)).take_while(|d| h[r.start + d] == h[r.end + d]).count() as isize;
+        // Runs keep one line at least, or two blocks would become one. Only the
+        // ends of the text have no other block behind them. The same change must
+        // not end up in two places when texts with other changes are compared.
+        let above = p.2 - (p.2 > 0 && (p.0, p.1) != (0, 0)) as usize;
+        let below = q.2 - (q.2 > 0 && (q.0 + q.2, q.1 + q.2) != (ha.len(), hb.len())) as usize;
+        let up = (1..=above.min(MAX_SLIDE)).take_while(|d| h[r.start - d] == h[r.end - d]).count() as isize;
+        let down = (0..below.min(MAX_SLIDE)).take_while(|d| h[r.start + d] == h[r.end + d]).count() as isize;
         let indent = |at: usize| t[at..].iter().take(20).find(|s| !s.trim_start().is_empty()).map_or(0, |s| s.len() - s.trim_start().len());
         let at = |base: usize, d: isize| (base as isize + d) as usize;
         let best = (-up..=down).min_by_key(|d| (indent(at(r.start, *d)) + indent(at(r.end, *d)), -d)).unwrap_or(0);

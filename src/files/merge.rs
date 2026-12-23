@@ -27,7 +27,7 @@ impl FileView {
         let other = m.aside.take().unwrap_or_else(|| {
             let mut p = Pane::new(Doc::from_text(&m.base, Enc::Utf8, None));
             (p.title, p.lang, p.fixed) = (Some("Common original".into()), lang, true);
-            p.begin();
+            p.doc.begin();
             p
         });
         let was = std::mem::replace(&mut self.panes[1], other);
@@ -119,15 +119,16 @@ impl FileView {
             self.message = Some(NOT_TEXT.into());
             return;
         }
-        let [l, mid, r] = [0, 1, 2].map(|p| &self.panes[p].doc.lines[..]);
-        let (new, done) = merge::apply(&self.open, l, mid, r);
-        if done == 0 || !self.exact() {
+        let conflicts = self.missing().0;
+        let exact = self.exact();
+        let [l, mid, r] = &mut self.panes[..] else { return };
+        let easy = merge::easy(&self.open, &l.doc.lines, &r.doc.lines);
+        let done = easy.len();
+        if done == 0 || !exact {
             self.message = Some("Nothing to merge automatically.".into());
             return;
         }
-        let (n, conflicts) = (mid.len(), self.missing().0);
-        self.panes[1].doc.replace_lines(0..n, new);
-        self.merged = Some(self.panes[1].doc.rev);
+        mid.doc.replace_parts(&easy);
         (self.focus, self.grab_focus) = (1, true);
         self.active = None;
         self.then = Some(Then::Conflict);

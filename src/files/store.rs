@@ -129,7 +129,7 @@ impl FileView {
             match self.panes[p].doc.reload() {
                 Ok(()) => {
                     if self.three() && !self.is_result(p) {
-                        self.panes[p].begin();
+                        self.panes[p].doc.begin();
                     }
                 }
                 Err(e) => {

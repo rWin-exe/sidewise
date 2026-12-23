@@ -1,12 +1,13 @@
 //! Compares all sides, at once when they are small and in the background when
 //! they are large. Until a new result arrives, the old one follows every edit.
 use crate::text::diff::{self, Diff, Region, Rules, Side};
-use crate::text::doc::Change;
+use crate::text::doc::{Begun, Change};
 use crate::text::merge::{self, Open};
 use crate::text::outline::outline;
 use crate::text::runs::Effort;
 use crate::text::structure;
 use crate::text::syntax::{Highlight, Lang};
+use crate::text::trace::Trace;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
@@ -32,12 +33,11 @@ pub struct Key {
 
 pub type Parts = Result<Vec<structure::Row>, &'static str>;
 
-/// What is compared: all sides and, for three of them, the text the middle one
-/// started as.
+/// What is compared: all sides and, for three of them, how the middle one began.
 #[derive(Clone, Copy)]
 pub struct Texts<'a> {
     pub sides: &'a [&'a [String]],
-    pub origin: Option<&'a [String]>,
+    pub begun: Option<&'a Begun>,
 }
 
 pub struct Outcome {
@@ -57,7 +57,7 @@ pub type Took = (Duration, usize);
 /// `None` when it was called off.
 pub fn compute(texts: Texts, colors: &[Option<&Highlight>], key: &Key, stop: Option<&AtomicBool>) -> Option<Outcome> {
     let begun = Instant::now();
-    let Texts { sides: texts, origin } = texts;
+    let Texts { sides: texts, begun: merge } = texts;
     let gone = || stop.is_some_and(|s| s.load(Ordering::Relaxed));
     let new: Vec<Option<Highlight>> = std::thread::scope(|s| {
         let start = |p: usize| colors[p].is_none().then(|| (texts[p], key.langs[p]));
@@ -77,7 +77,8 @@ pub fn compute(texts: Texts, colors: &[Option<&Highlight>], key: &Key, stop: Opt
     let none = Vec::new();
     let color = |p: usize| new[p].as_ref().or(colors[p]);
     let side = |p: usize| Side { lines: texts[p], spans: color(p).map_or(&none, |h| &h.spans) };
-    let pair = |p: usize| diff::compare(side(p), side(p + 1), &key.rules, &mut Effort { stop, ..Effort::default() });
+    let compare = if texts.len() == 3 { diff::compare_to_merge } else { diff::compare };
+    let pair = |p: usize| compare(side(p), side(p + 1), &key.rules, &mut Effort { stop, ..Effort::default() });
     let diffs: Vec<Diff> = if texts.len() == 3 && texts[1].len() > SMALL {
         std::thread::scope(|s| {
             let other = s.spawn(|| pair(1));
@@ -93,10 +94,10 @@ pub fn compute(texts: Texts, colors: &[Option<&Highlight>], key: &Key, stop: Opt
     let (mut regions, mut open) = (vec![], vec![]);
     if let [l, r] = &diffs[..] {
         regions = diff::regions3(l, r, texts[0], texts[2]);
-        open = match origin.filter(|o| *o != texts[1]) {
-            Some(o) => left_to_merge(o, [side(0), side(1), side(2)], &diffs, key, stop),
+        open = match merge.filter(|m| m.lines[..] != *texts[1]) {
+            Some(m) => left_to_merge(m, side(0), side(2), key, stop),
             // Nobody touched the middle so far.
-            None => merge::open(&regions, &[], &l.blocks, &r.blocks),
+            None => merge::open(&regions, &Trace::default()),
         };
         show_open(&mut regions, &open);
         if gone() {
@@ -114,27 +115,24 @@ pub fn compute(texts: Texts, colors: &[Option<&Highlight>], key: &Key, stop: Opt
     Some(Outcome { diffs, regions, open, parts, colors: new, took: (begun.elapsed(), lines_in(texts)) })
 }
 
-/// The changes to `origin` that the middle side lacks, now that it is no longer
-/// the original itself.
-fn left_to_merge(origin: &[String], [l, mid, r]: [Side; 3], diffs: &[Diff], key: &Key, stop: Option<&AtomicBool>) -> Vec<Open> {
-    let colors = if key.rules.ignore_comments { Highlight::new(key.langs[1], origin) } else { Highlight::default() };
-    let o = Side { lines: origin, spans: &colors.spans };
+/// The changes that the middle side lacks, now that it is no longer the text it
+/// began as.
+fn left_to_merge(m: &Begun, l: Side, r: Side, key: &Key, stop: Option<&AtomicBool>) -> Vec<Open> {
+    let colors = if key.rules.ignore_comments { Highlight::new(key.langs[1], &m.lines) } else { Highlight::default() };
+    let origin = Side { lines: &m.lines, spans: &colors.spans };
     // Nobody will see these, so nothing has to be found inside of the lines.
     let rules = Rules { similar_lines: false, ..key.rules.clone() };
-    let plain = Rules { similar_lines: false, ..Rules::default() };
-    let find = |a: Side, b: Side, rules: &Rules| diff::compare(a, b, rules, &mut Effort { stop, ..Effort::default() });
-    let (left, right, edits) = if origin.len() > SMALL {
+    let find = |a: Side, b: Side| diff::compare_to_merge(a, b, &rules, &mut Effort { stop, ..Effort::default() });
+    let (left, right) = if origin.lines.len() > SMALL {
         std::thread::scope(|s| {
-            let left = s.spawn(|| find(l, o, &rules));
-            let right = s.spawn(|| find(o, r, &rules));
-            let edits = find(o, mid, &plain);
-            (left.join().unwrap_or_default(), right.join().unwrap_or_default(), edits)
+            let left = s.spawn(|| find(l, origin));
+            let right = find(origin, r);
+            (left.join().unwrap_or_default(), right)
         })
     } else {
-        (find(l, o, &rules), find(o, r, &rules), find(o, mid, &plain))
+        (find(l, origin), find(origin, r))
     };
-    let changes = diff::regions3(&left, &right, l.lines, r.lines);
-    merge::open(&changes, &edits.blocks, &diffs[0].blocks, &diffs[1].blocks)
+    merge::open(&diff::regions3(&left, &right, l.lines, r.lines), &m.trace)
 }
 
 /// Marks the regions that hold something open. A conflict somebody decided about
@@ -169,7 +167,7 @@ pub struct Job {
 impl Job {
     pub fn start(
         texts: Vec<Vec<String>>,
-        origin: Option<Arc<Vec<String>>>,
+        begun: Option<Begun>,
         colors: Vec<Option<Highlight>>,
         key: Key,
         ctx: eframe::egui::Context,
@@ -180,7 +178,7 @@ impl Job {
         std::thread::spawn(move || {
             let sides: Vec<&[String]> = texts.iter().map(|t| &t[..]).collect();
             let colors: Vec<Option<&Highlight>> = colors.iter().map(|c| c.as_ref()).collect();
-            let texts = Texts { sides: &sides, origin: origin.as_ref().map(|o| &o[..]) };
+            let texts = Texts { sides: &sides, begun: begun.as_ref() };
             let _ = tx.send(compute(texts, &colors, &key2, Some(&stop2)));
             ctx.request_repaint();
         });
@@ -254,7 +252,7 @@ mod tests {
 
     fn regions(texts: &[&[String]]) -> Vec<Region> {
         let n = texts.len();
-        compute(Texts { sides: texts, origin: None }, &vec![None; n], &key(n), None).unwrap().regions
+        compute(Texts { sides: texts, begun: None }, &vec![None; n], &key(n), None).unwrap().regions
     }
 
     /// Between the regions all sides must hold the same lines, after any edit.
@@ -326,7 +324,7 @@ mod tests {
         };
         assert_eq!((out.regions.len(), out.colors[0].as_ref().unwrap().spans.len()), (1, 30_000));
         let stop = AtomicBool::new(true);
-        assert!(compute(Texts { sides: &[&a, &b], origin: None }, &[None, None], &key(2), Some(&stop)).is_none());
+        assert!(compute(Texts { sides: &[&a, &b], begun: None }, &[None, None], &key(2), Some(&stop)).is_none());
         assert!(!at_once(&[&a, &b], None) && at_once(&[&a[..10], &b[..10]], None) && !at_once(&[&a[..10]], Some((PAUSE, 10))));
         let quick = Some((Duration::from_micros(500), 20));
         assert!(at_once(&[&a[..10], &b[..10]], quick) && !at_once(&[&a, &b], quick));

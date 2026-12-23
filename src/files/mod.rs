@@ -32,7 +32,6 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 pub use store::Saved;
 
@@ -57,9 +56,6 @@ pub struct Pane {
     disk: Disk,
     /// Only to look at.
     fixed: bool,
-    /// What the text was at first. With three files the changes of both outer
-    /// sides are measured by that of the middle one.
-    origin: Option<Arc<Vec<String>>>,
 }
 
 impl Pane {
@@ -82,13 +78,7 @@ impl Pane {
             bookmarks: BTreeSet::new(),
             disk: Disk::Same,
             fixed: false,
-            origin: None,
         }
-    }
-
-    /// From here on, changes to the text are part of a merge.
-    fn begin(&mut self) {
-        self.origin = Some(Arc::new(self.doc.lines.clone()));
     }
 
     /// Size and date of the file for the tip over its path.
@@ -152,8 +142,6 @@ pub struct FileView {
     pub regions: Vec<Region>,
     /// What the middle of three files still lacks from the outer ones.
     open: Vec<Open>,
-    /// The revision of the middle text right after everything was merged.
-    merged: Option<u64>,
     parts: Option<Parts>,
     seen: Option<Key>,
     load: u64,
@@ -234,7 +222,6 @@ impl FileView {
             diffs: vec![],
             regions: vec![],
             open: vec![],
-            merged: None,
             parts: None,
             seen: None,
             load: 0,
@@ -285,7 +272,7 @@ impl FileView {
             places: vec![],
         };
         if v.three() {
-            v.panes.iter_mut().for_each(Pane::begin);
+            v.panes.iter_mut().for_each(|p| p.doc.begin());
         }
         v.check_twice();
         v
@@ -328,7 +315,6 @@ impl FileView {
         self.load += 1;
         self.regions.clear();
         self.open.clear();
-        self.merged = None;
         self.arranged = None;
         self.active = None;
     }
@@ -425,7 +411,7 @@ impl FileView {
     fn put(&mut self, p: usize, doc: Doc) {
         self.panes[p] = Pane::new(doc);
         if self.three() {
-            self.panes[p].begin();
+            self.panes[p].doc.begin();
         }
         self.other_texts();
         self.seen = None;
@@ -524,8 +510,8 @@ impl FileView {
     fn compare_now(&self, st: &Settings) -> Option<compare::Outcome> {
         let texts: Vec<&[String]> = self.panes.iter().map(|p| &p.doc.lines[..]).collect();
         let colors: Vec<Option<&Highlight>> = self.panes.iter().map(|p| p.colors.as_ref()).collect();
-        let origin = self.panes[1].origin.as_ref().filter(|_| self.three());
-        compare::compute(Texts { sides: &texts, origin: origin.map(|o| &o[..]) }, &colors, &self.basis(st), None)
+        let begun = self.panes[1].doc.begun().filter(|_| self.three());
+        compare::compute(Texts { sides: &texts, begun }, &colors, &self.basis(st), None)
     }
 
     fn compare(&mut self, ctx: &Context, st: &Settings, key: Key) {
@@ -555,8 +541,8 @@ impl FileView {
         }
         let owned = texts.iter().map(|t| t.to_vec()).collect();
         let colors = self.panes.iter().map(|p| p.colors.clone()).collect();
-        let origin = self.panes[1].origin.clone().filter(|_| self.three());
-        self.job = Some(Job::start(owned, origin, colors, key, ctx.clone()));
+        let begun = self.panes[1].doc.begun().filter(|_| self.three()).cloned();
+        self.job = Some(Job::start(owned, begun, colors, key, ctx.clone()));
         if !self.compared() && self.regions.is_empty() {
             self.regions = compare::unknown(&self.panes.iter().map(|p| &p.doc.lines[..]).collect::<Vec<_>>());
             self.turn += 1;
@@ -574,12 +560,6 @@ impl FileView {
         self.diffs = out.diffs;
         self.regions = out.regions;
         self.open = out.open;
-        if self.merged == Some(self.panes[1].doc.rev) {
-            // Where equal lines stand close together, a change that was merged
-            // just now may look as if it was still missing.
-            self.open.retain(|o| o.conflict);
-            compare::show_open(&mut self.regions, &self.open);
-        }
         self.parts = out.parts;
         self.took = Some(out.took);
         self.equal = self.live().next().is_none() && self.panes.windows(2).all(|w| w[0].doc.lines == w[1].doc.lines);
@@ -976,6 +956,7 @@ impl Comparison for FileView {
         for p in &self.panes {
             assert!(!p.doc.lines.is_empty() && p.doc.clamp(p.caret) == p.caret && p.doc.clamp(p.anchor) == p.anchor);
             assert!(p.bookmarks.iter().all(|l| *l < p.doc.lines.len()));
+            assert!(p.doc.begun().is_none_or(|b| b.trace.fits(&b.lines, &p.doc.lines)), "the record of the merge is wrong");
         }
         // Between the differences all sides have the same number of lines.
         let mut at = [0; 3];

@@ -1,9 +1,11 @@
 //! A text file in memory: loading, safe saving, editing and undo.
 use super::diff::hash_text;
 use super::runs::{Effort, match_runs};
+use super::trace::Trace;
 use std::io::Read;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Instant, SystemTime};
 
 /// Files above this size are refused instead of filling the memory.
@@ -151,6 +153,15 @@ struct Edit {
     before: Pos,
     after: Pos,
     typed: Option<Instant>,
+    /// What the record of a merge was on the other side of this edit.
+    trace: Option<Trace>,
+}
+
+/// The text a merge began with, and what became of its lines since.
+#[derive(Clone)]
+pub struct Begun {
+    pub lines: Arc<Vec<String>>,
+    pub trace: Trace,
 }
 
 /// Lines `at..at + old` became `at..at + new`.
@@ -193,6 +204,8 @@ pub struct Doc {
     redo: Vec<(Edit, u64)>,
     /// What changed since somebody last asked, in order.
     changes: Vec<Change>,
+    /// Set while the text is the result of a merge, or could become one.
+    begun: Option<Begun>,
 }
 
 fn cut_lines(text: &str) -> (Vec<String>, Vec<Eol>) {
@@ -285,7 +298,18 @@ impl Doc {
             undo: vec![],
             redo: vec![],
             changes: vec![],
+            begun: None,
         }
+    }
+
+    /// From here on, changes to the text are part of a merge.
+    pub fn begin(&mut self) {
+        self.begun = Some(Begun { lines: Arc::new(self.lines.clone()), trace: Trace::default() });
+        self.undo.iter_mut().chain(&mut self.redo).for_each(|(e, _)| e.trace = None);
+    }
+
+    pub fn begun(&self) -> Option<&Begun> {
+        self.begun.as_ref()
     }
 
     pub fn load(path: &Path) -> Result<Doc, String> {
@@ -527,8 +551,49 @@ impl Doc {
             let at = Pos::default();
             let none = || (vec![], vec![]);
             let ((old, old_ends), (new, new_ends)) = (none(), none());
-            self.keep(Edit { at: 0, old, new, old_ends, new_ends, old_enc: was, new_enc: enc, before: at, after: at, typed: None });
+            let trace = self.begun.as_ref().map(|b| b.trace.clone());
+            self.keep(Edit { at: 0, old, new, old_ends, new_ends, old_enc: was, new_enc: enc, before: at, after: at, typed: None, trace });
         }
+    }
+
+    /// Replaces several ranges of whole lines at once, in order and as one step.
+    pub fn replace_parts(&mut self, parts: &[(Range<usize>, &[String])]) {
+        let mut trace = self.begun.as_ref().map(|b| b.trace.clone());
+        let (mut new, mut at) = (Vec::with_capacity(self.lines.len()), 0);
+        for (r, lines) in parts {
+            new.extend_from_slice(&self.lines[at..r.start]);
+            new.extend_from_slice(lines);
+            at = r.end;
+        }
+        new.extend_from_slice(&self.lines[at..]);
+        for (r, lines) in parts.iter().rev() {
+            trace.iter_mut().for_each(|t| t.note(r.start, r.len(), lines.len()));
+        }
+        self.replace_lines(0..self.lines.len(), new);
+        // The exact places are known here and need not be found again.
+        if let (Some(b), Some(t)) = (&mut self.begun, trace) {
+            b.trace = t;
+        }
+    }
+
+    /// Tells those who follow the text what just changed in it. Returns the record
+    /// of the merge from before.
+    fn changed(&mut self, at: usize, old: &[String], new: usize) -> Option<Trace> {
+        self.changes.push(Change { at, old: old.len(), new });
+        let b = self.begun.as_mut()?;
+        let was = b.trace.clone();
+        b.trace.note_lines(at, old, new, &b.lines, &self.lines);
+        Some(was)
+    }
+
+    /// The same for going back or forth to a text that was there already, when the
+    /// record is known. Returns the one for the way back.
+    fn returned(&mut self, at: usize, old: &[String], new: usize, trace: Option<Trace>) -> Option<Trace> {
+        let was = self.changed(at, old, new);
+        // Without one, the merge began in between.
+        let (b, trace) = (self.begun.as_mut()?, trace?);
+        b.trace = trace;
+        was
     }
 
     fn keep(&mut self, e: Edit) {
@@ -560,7 +625,7 @@ impl Doc {
 
         let old: Vec<String> = self.lines.splice(r.clone(), new.iter().cloned()).collect();
         let old_ends: Vec<Eol> = self.ends.splice(r.clone(), new_ends.iter().copied()).collect();
-        self.changes.push(Change { at: r.start, old: old.len(), new: new.len() });
+        let trace = self.changed(r.start, &old, new.len());
         let now = Instant::now();
         // Letters typed in a row undo together.
         if let Some((e, _)) = self.undo.last_mut().filter(|_| typed && self.redo.is_empty()) {
@@ -587,6 +652,7 @@ impl Doc {
             before,
             after,
             typed: typed.then_some(now),
+            trace,
         });
     }
 
@@ -594,7 +660,7 @@ impl Doc {
         let (mut e, was) = self.undo.pop()?;
         self.lines.splice(e.at..e.at + e.new.len(), e.old.iter().cloned());
         self.ends.splice(e.at..e.at + e.new.len(), e.old_ends.iter().copied());
-        self.changes.push(Change { at: e.at, old: e.new.len(), new: e.old.len() });
+        e.trace = self.returned(e.at, &e.new, e.old.len(), e.trace.take());
         self.enc = e.old_enc;
         e.typed = None;
         let then = std::mem::replace(&mut self.rev, was);
@@ -605,10 +671,10 @@ impl Doc {
     }
 
     pub fn redo(&mut self) -> Option<Pos> {
-        let (e, then) = self.redo.pop()?;
+        let (mut e, then) = self.redo.pop()?;
         self.lines.splice(e.at..e.at + e.old.len(), e.new.iter().cloned());
         self.ends.splice(e.at..e.at + e.old.len(), e.new_ends.iter().copied());
-        self.changes.push(Change { at: e.at, old: e.old.len(), new: e.new.len() });
+        e.trace = self.returned(e.at, &e.old, e.new.len(), e.trace.take());
         self.enc = e.new_enc;
         let was = std::mem::replace(&mut self.rev, then);
         let p = e.after;

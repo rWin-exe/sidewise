@@ -225,7 +225,7 @@ mod tests {
     fn regions(texts: &[&[String]]) -> Vec<Region> {
         let n = texts.len();
         let key = Key { revs: vec![0; n], langs: vec![Lang::default(); n], rules: Rules::default(), outline: false, load: 0 };
-        compute(Texts { sides: texts, origin: None }, &vec![None; n], &key, None).unwrap().regions
+        compute(Texts { sides: texts, begun: None }, &vec![None; n], &key, None).unwrap().regions
     }
 
     #[test]
