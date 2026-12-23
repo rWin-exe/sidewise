@@ -1,0 +1,4 @@
+# The finished program brings everything along. Without this it would only start
+# on computers that have the "Visual C++ Redistributable".
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]

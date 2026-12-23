@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Tells file managers what a file ending in .sidewise is. -->
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-sidewise">
+    <comment>Saved comparison</comment>
+    <comment xml:lang="de">Gespeicherter Vergleich</comment>
+    <sub-class-of type="application/json"/>
+    <glob pattern="*.sidewise"/>
+  </mime-type>
+</mime-info>

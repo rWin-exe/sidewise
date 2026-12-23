@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <title>Sidewise, for the smallest size</title>
+  <rect width="16" height="16" rx="3.5" fill="#1f5fd0"/>
+  <path d="M2 3h5v10H2zM9 3h5v10H9z" fill="#fff"/>
+  <path d="M3 5h3v1H3zM3 11h3v1H3zM10 5h3v1h-3zM10 11h3v1h-3z" fill="#aab2c0"/>
+  <path d="M3 7h3v1H3zM10 7h3v1h-3z" fill="#2f95ff"/>
+  <path d="M3 9h3v1H3z" fill="#f5476f"/>
+  <path d="M10 9h3v1h-3z" fill="#4fb52a"/>
+</svg>

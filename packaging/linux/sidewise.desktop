@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Name=Sidewise
+GenericName=Comparison of files
+GenericName[de]=Dateivergleich
+Comment=Compare and merge files and folders side by side
+Comment[de]=Dateien und Ordner nebeneinander vergleichen und zusammenführen
+Exec=sidewise %F
+Icon=sidewise
+Terminal=false
+Categories=Utility;TextTools;Development;
+Keywords=diff;merge;compare;files;folders;git;
+Keywords[de]=diff;merge;vergleichen;zusammenführen;Dateien;Ordner;git;
+MimeType=application/x-sidewise;
+StartupNotify=true
+StartupWMClass=sidewise

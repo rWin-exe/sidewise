@@ -1,6 +1,6 @@
 //! The program's own icons, drawn from a few lines on a 24 by 24 grid so that
 //! they stay sharp at every size.
-use eframe::egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, pos2};
+use eframe::egui::{Color32, IconData, Painter, Pos2, Rect, Shape, Stroke, pos2};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Icon {
@@ -216,38 +216,34 @@ pub fn draw(p: &Painter, rect: Rect, icon: Icon, color: Color32) {
     }
 }
 
-/// The picture for the window and the task bar: two sheets with their changes.
-pub fn window_icon() -> eframe::egui::IconData {
-    const N: usize = 128;
-    let mut rgba = vec![0u8; N * N * 4];
-    let mut fill = |x0: f32, y0: f32, x1: f32, y1: f32, round: f32, c: [u8; 3]| {
-        for y in 0..N {
-            for x in 0..N {
-                // Distance to a rounded rectangle, for smooth edges.
-                let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
-                let dx = (x0 + round - px).max(px - (x1 - round)).max(0.0);
-                let dy = (y0 + round - py).max(py - (y1 - round)).max(0.0);
-                let a = (round - (dx * dx + dy * dy).sqrt() + 0.5).clamp(0.0, 1.0);
-                let i = (y * N + x) * 4;
-                let under = rgba[i + 3] as f32 / 255.0;
-                let whole = a + under * (1.0 - a);
-                if a > 0.0 {
-                    for k in 0..3 {
-                        rgba[i + k] = ((c[k] as f32 * a + rgba[i + k] as f32 * under * (1.0 - a)) / whole) as u8;
-                    }
-                    rgba[i + 3] = (whole * 255.0) as u8;
-                }
-            }
-        }
-    };
-    fill(4.0, 4.0, 124.0, 124.0, 26.0, [31, 95, 208]);
-    for (x, rows) in [(20.0, [0, 1, 0, 2, 0]), (68.0, [0, 1, 3, 0, 0])] {
-        fill(x, 24.0, x + 40.0, 104.0, 6.0, [255, 255, 255]);
-        for (n, row) in rows.into_iter().enumerate() {
-            let c = [[200, 206, 218], [90, 175, 255], [255, 120, 150], [120, 215, 80]][row];
-            let y = 34.0 + n as f32 * 13.0;
-            fill(x + 7.0, y, x + if n % 2 == 0 { 33.0 } else { 28.0 }, y + 7.0, 3.0, c);
-        }
+/// The picture for the window and the task bar. On a Mac the program's folder has it.
+pub fn window_icon() -> IconData {
+    if cfg!(target_os = "macos") {
+        return IconData::default();
     }
-    eframe::egui::IconData { rgba, width: N as u32, height: N as u32 }
+    let file = std::io::Cursor::new(include_bytes!("../packaging/icon.png"));
+    let picture = || {
+        let mut from = png::Decoder::new(file).read_info().ok()?;
+        let mut rgba = vec![0; from.output_buffer_size()?];
+        let info = from.next_frame(&mut rgba).ok()?;
+        Some(IconData { rgba, width: info.width, height: info.height })
+    };
+    picture().unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_window_has_its_picture() {
+        let IconData { rgba, width, height } = window_icon();
+        if cfg!(target_os = "macos") {
+            return assert!(rgba.is_empty());
+        }
+        assert_eq!((width, height, rgba.len()), (256, 256, 256 * 256 * 4));
+        let at = |x: usize, y: usize| &rgba[(y * 256 + x) * 4..][..4];
+        // Nothing in the corner, and the blue background next to the sheets.
+        assert_eq!((at(0, 0)[3], at(128, 20)), (0, &[31, 95, 208, 255][..]));
+    }
 }
