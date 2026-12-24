@@ -400,7 +400,9 @@ mod tests {
                                 found = Some((p, clip));
                             });
                             let (places, clip) = found.unwrap();
-                            check(s, &places, &shown, clip, &case);
+                            // The fonts of a system move some letters towards each other.
+                            let off = if fonts { 1.0 + size * 0.2 } else { 1.0 };
+                            check(s, &places, &shown, clip, off, &case);
                         }
                     }
                 }
@@ -408,7 +410,8 @@ mod tests {
         }
     }
 
-    fn check(s: &str, places: &Places, shown: &[(char, f32, f32)], clip: (f32, f32), case: &str) {
+    /// Signs may be painted `off` their places by this much.
+    fn check(s: &str, places: &Places, shown: &[(char, f32, f32)], clip: (f32, f32), off: f32, case: &str) {
         let letters: Vec<char> = s.chars().collect();
         let n = letters.len();
         assert_eq!(places.count(), n, "{case}");
@@ -425,9 +428,7 @@ mod tests {
         own.sort_by(|a, b| ends(&a.1).0.total_cmp(&ends(&b.1).0));
         let mut seen = vec![false; own.len()];
         for (sign, x, wide) in shown {
-            // The library rounds to whole pixels, and fonts move letters a little. Where
-            // they are very narrow, more than one place can be meant.
-            let off = 1.0 + wide * 0.15;
+            // Where letters are very narrow, more than one place can be meant.
             let first = own.partition_point(|l| ends(&l.1).1 < x + wide - off);
             let near = (first..own.len()).take_while(|k| ends(&own[*k].1).0 <= x + off);
             let named = |k: &usize| {
