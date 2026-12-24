@@ -170,6 +170,10 @@ jobs:
       - run: ls -l packaging/out
       - uses: actions/upload-artifact@v6
         with: { name: packages, path: packaging/out, if-no-files-found: error }
+      - name: Write the text for the page of the release
+        run: packaging/release-notes.py packaging/out | tee release-notes.md
+      - uses: actions/upload-artifact@v6
+        with: { name: release-notes, path: release-notes.md, if-no-files-found: error }
 
   # Every package manager installs the package that was made for it.
   check-packages:
@@ -290,19 +294,22 @@ jobs:
       - uses: actions/checkout@v6
       - uses: actions/download-artifact@v7
         with: { name: packages, path: packages }
+      - uses: actions/download-artifact@v7
+        with: { name: release-notes }
       - name: Write the draft
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          about=(--target "$GITHUB_SHA" --title "Sidewise $version" --notes-file "$PWD/release-notes.md")
           cd packages
           sha256sum -- * > SHA256SUMS.txt
           if [ "$(gh release view "v$version" --json isDraft --jq .isDraft 2> /dev/null)" = true ]; then
-            # There is one from an earlier try. It gets the new files, and its text stays.
-            gh release edit "v$version" --target "$GITHUB_SHA"
+            # There is one from an earlier try. It gets the new files and the new text.
+            gh release edit "v$version" "${about[@]}"
             gh release view "v$version" --json assets --jq '.assets[].name' |
               while read -r file; do gh release delete-asset "v$version" "$file" --yes; done
             gh release upload "v$version" -- *
           else
-            gh release create "v$version" --draft --target "$GITHUB_SHA" --generate-notes --title "Sidewise $version" -- *
+            gh release create "v$version" --draft "${about[@]}" -- *
           fi

@@ -91,13 +91,23 @@ it there and removes it again. For FreeBSD this happens in virtual machines.
 
 To publish a new version:
 
-1. Raise `version` in `Cargo.toml`, build once and commit both `Cargo` files.
+1. Raise `version` in `Cargo.toml`, build once and commit both `Cargo` files. Describe
+   the version in `CHANGELOG.md`.
 2. On the page of this repository open “Actions”, choose “Packages” on the left and
    then “Run workflow”.
-3. After about a quarter of an hour the files wait in a draft under “Releases”.
-   Nobody else sees it before you publish it. GitHub sets the tag then.
+3. After about a quarter of an hour the files wait in a draft under “Releases”, with a
+   text made of this page and `CHANGELOG.md`. Nobody else sees it before you publish it.
+   GitHub sets the tag then.
 
-Start it again after a correction: the draft gets the new files and keeps its text.
+Start it again after a correction: the draft gets the new files and the new text.
+
+## Known limits
+
+- In messages, Arabic and Hebrew names of files with several words stand in the wrong
+  order.
+- The program for Macs also runs on Intel chips, but it was only tried with an Apple
+  chip. If something doesn't work, please
+  [tell us](https://github.com/rWin-exe/sidewise/issues).
 
 ## How it is built
 
