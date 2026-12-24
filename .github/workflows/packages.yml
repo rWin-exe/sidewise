@@ -225,6 +225,7 @@ jobs:
         run: |
           .github/freebsd.sh run '
             set -ex
+            chmod +x ./packages/*.run
             ./packages/*.run --silent
             ~/.local/bin/sidewise --version
             ./packages/*.run --uninstall --silent
@@ -249,7 +250,7 @@ jobs:
       - name: Install it
         run: |
           case "$RUNNER_OS" in
-            Linux) setup=$(echo ./Sidewise-Setup-*.run); chmod +x "$setup" ;;
+            Linux) setup=$(echo ./Sidewise-Setup-*-linux-x64.run); chmod +x "$setup" ;;
             Windows) setup=$(echo ./Sidewise-Setup-*.exe) ;;
             macOS)
               for file in ./*-macos.zip; do ditto -x -k "$file" unpacked; done

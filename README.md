@@ -56,23 +56,26 @@ write the whole path of the program instead of the first `sidewise` between the 
 ## FreeBSD
 
 Sidewise runs on FreeBSD 14 and later, on Intel and AMD processors, with X11 and with
-Wayland. The package brings the libraries along that it needs; use `pkg install`, because
-`pkg add` doesn't do that. Without `root`, `Sidewise-Setup-…-freebsd-x64.run` installs it
-for one person: make the file executable and start it. The libraries have to be there
-then, as on every computer with a desktop.
+Wayland. It does the same as on the other systems, also [with Git](#use-it-with-git).
 
-Everything works as on the other systems. What is special about FreeBSD:
+- **As `root`**, `pkg install` with the package from the table installs it for everybody,
+  together with the libraries it needs. `pkg add` would leave them out.
+- **Without `root`**, make `Sidewise-Setup-…-freebsd-x64.run` executable and start it. It
+  installs Sidewise for one person and expects the libraries to be there, as they are on
+  a computer with a desktop.
 
-- Files are chosen in the dialog of the desktop. Many desktops have none here, so the
-  package brings `zenity` along, which has one.
-- When you save a file, its access lists stay, those of ZFS and those of UFS, and so do
-  its extended attributes and flags. Such a file gets new contents, while all others are
-  replaced as a whole.
+What is special here:
+
+- Files are chosen in the dialog of the desktop. Many desktops have none on FreeBSD, so
+  the package brings `zenity` along, which has one. After the other installer, a notice
+  tells if it is missing.
+- When you save a file, its access lists, extended attributes and flags stay, on ZFS and
+  on UFS.
 - Deleted files go to the trash of the desktop, `~/.local/share/Trash`.
 - The options are in `~/.config/sidewise`.
 
-To build it there, `pkg install rust` is enough. Linux can build it for FreeBSD as well,
-with the tools that [`packages.yml`](.github/workflows/packages.yml) uses:
+To [build it](#build-it) there, `pkg install rust` is enough. On Linux, the tools that
+[`packages.yml`](.github/workflows/packages.yml) installs build it for FreeBSD:
 
     cargo zigbuild --release --target x86_64-unknown-freebsd
 
@@ -138,6 +141,9 @@ more:
     ROUNDS=10-50 cargo test nothing_breaks        40 other ways to click and type at random
 
 A failure says how to see it again, for example with `ROUNDS=17-18`.
+
+Without a computer with FreeBSD, `.github/freebsd.sh` starts one in a virtual machine on
+Linux and runs programs there, as the tests on GitHub do.
 
 ## License
 
