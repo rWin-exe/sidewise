@@ -2767,6 +2767,7 @@ dependencies = [
  "eframe",
  "egui_system_font_provider",
  "jiff",
+ "log",
  "png",
  "regex",
  "rfd",

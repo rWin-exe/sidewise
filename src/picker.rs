@@ -2,6 +2,7 @@
 //! the window while they are open.
 use eframe::egui;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -86,8 +87,31 @@ pub fn start(p: Pick, _: &egui::Context) -> Picking {
     Picking(rx)
 }
 
+/// Some Linux desktops have no dialog for files. The library tries two ways, and only
+/// its log mentions that the second one has failed as well. To the person it would
+/// look as if nothing had happened.
+struct Log;
+static NO_DIALOG: AtomicBool = AtomicBool::new(false);
+
+impl log::Log for Log {
+    fn enabled(&self, about: &log::Metadata) -> bool {
+        about.level() == log::Level::Error && about.target() == "rfd::backend::xdg_desktop_portal"
+    }
+
+    fn log(&self, record: &log::Record) {
+        if self.enabled(record.metadata()) {
+            NO_DIALOG.store(true, Ordering::Relaxed);
+        }
+    }
+
+    fn flush(&self) {}
+}
+
 #[cfg(not(test))]
 pub fn start(p: Pick, ctx: &egui::Context) -> Picking {
+    if log::set_logger(&Log).is_ok() {
+        log::set_max_level(log::LevelFilter::Error);
+    }
     let (tx, rx) = channel();
     let ctx = ctx.clone();
     let ask = move || {
@@ -106,6 +130,10 @@ pub fn start(p: Pick, ctx: &egui::Context) -> Picking {
             Want::Save => d.save_file(),
             Want::Folder => d.pick_folder(),
         };
+        if NO_DIALOG.swap(false, Ordering::Relaxed) {
+            let why = "This desktop has no dialog for choosing files. Install zenity or xdg-desktop-portal to get one.";
+            crate::note::post(crate::note::Note::warn(why));
+        }
         let _ = tx.send(answer.map(|f| p.complete(f)));
         ctx.request_repaint();
     };
@@ -116,4 +144,22 @@ pub fn start(p: Pick, ctx: &egui::Context) -> Picking {
         std::thread::spawn(ask);
     }
     Picking(rx)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_last_way_counts() {
+        let hears = |target: &str, level| {
+            log::Log::log(&Log, &log::Record::builder().target(target).level(level).build());
+            NO_DIALOG.swap(false, Ordering::Relaxed)
+        };
+        let library = "rfd::backend::xdg_desktop_portal";
+        // The first way has failed, the second one shows its dialog.
+        assert!(!hears(&format!("{library}::portal"), log::Level::Error));
+        assert!(!hears(library, log::Level::Warn));
+        assert!(hears(library, log::Level::Error));
+    }
 }

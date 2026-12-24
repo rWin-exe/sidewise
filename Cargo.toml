@@ -10,6 +10,7 @@ repository = "https://github.com/rWin-exe/sidewise"
 [dependencies]
 eframe = { version = "0.38.1", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "system_fonts", "wayland", "x11"] }
 jiff = "1"
+log = "0.4"
 png = "0.18"
 regex = "1"
 rfd = "0.18"
