@@ -3,3 +3,6 @@ shots/
 # Working notes, kept on this computer.
 MECHANICS.md
 mechanics.json
+# Finished programs and what Installwerk makes of them.
+packaging/dist/
+packaging/out/

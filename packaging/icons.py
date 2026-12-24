@@ -1,8 +1,5 @@
 #!/usr/bin/env python3
-"""Makes the files for icons and the installer from the drawings.
-
-Needs rsvg-convert and ImageMagick.
-"""
+"""Makes the files for icons from the drawings. Needs rsvg-convert."""
 import struct
 import subprocess
 from pathlib import Path
@@ -40,7 +37,6 @@ def icns():
 
 
 (HERE / "icon.png").write_bytes(png(256))
+(HERE / "icon-1024.png").write_bytes(png(1024))
 (HERE / "icon.ico").write_bytes(ico([16, 20, 24, 32, 40, 48, 64, 128, 256]))
 (HERE / "icon.icns").write_bytes(icns())
-side = subprocess.run(["rsvg-convert", HERE / "windows/side.svg"], stdout=subprocess.PIPE, check=True).stdout
-subprocess.run(["convert", "png:-", "-alpha", "off", "-colors", "64", "-type", "Palette", f"BMP3:{HERE}/windows/side.bmp"], input=side, check=True)

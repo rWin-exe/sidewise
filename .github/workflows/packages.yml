@@ -1,6 +1,7 @@
-# Builds the packages for all systems, installs each of them on a fresh computer and
-# starts it there. When it is started by hand, they go into the draft of a release,
-# which nobody else sees before it gets published. GitHub sets the tag then.
+# Builds installers and packages for all systems with Installwerk, installs them on fresh
+# computers and starts the program there. When it is started by hand, they go into the
+# draft of a release, which nobody else sees before it gets published. GitHub sets the
+# tag then.
 name: Packages
 
 on:
@@ -61,7 +62,6 @@ jobs:
         with: { name: licenses, path: THIRD-PARTY.txt, if-no-files-found: error }
 
   linux:
-    needs: licenses
     runs-on: ubuntu-latest
     # The program runs on this system and on all newer ones, whatever GitHub uses.
     container: debian:12
@@ -70,70 +70,15 @@ jobs:
       - name: Install what is needed to build
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends ca-certificates curl gcc libc6-dev binutils squashfs-tools xz-utils
+          apt-get install -y --no-install-recommends ca-certificates curl gcc libc6-dev
           curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain "$RUST"
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - uses: actions/checkout@v6
       - run: cargo build --release --locked
-      - uses: actions/download-artifact@v7
-        with: { name: licenses }
-      - name: Fetch the starter of AppImages
-        run: |
-          curl -fsSL -o runtime https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-x86_64
-          echo "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d  runtime" | sha256sum -c
-      - run: packaging/linux/build.sh target/release/sidewise THIRD-PARTY.txt runtime packages
       - uses: actions/upload-artifact@v6
-        with: { name: linux, path: packages, if-no-files-found: error }
+        with: { name: program-linux, path: target/release/sidewise, if-no-files-found: error }
 
-  linux-check:
-    needs: linux
-    strategy:
-      fail-fast: false
-      matrix:
-        system: ["debian:12", "ubuntu:22.04", "ubuntu:24.04", "ubuntu:26.04", "fedora:latest"]
-    runs-on: ubuntu-latest
-    container: ${{ matrix.system }}
-    timeout-minutes: 15
-    env:
-      XDG_RUNTIME_DIR: /tmp
-      LIBGL_ALWAYS_SOFTWARE: 1
-    steps:
-      - uses: actions/checkout@v6
-      - uses: actions/download-artifact@v7
-        with: { name: linux }
-      - name: Install the package
-        if: ${{ !startsWith(matrix.system, 'fedora') }}
-        run: |
-          apt-get update
-          # Without anything that is only recommended, so that a missing library shows.
-          apt-get install -y --no-install-recommends ./sidewise_*.deb
-          apt-get install -y --no-install-recommends git xvfb xauth libgl1-mesa-dri desktop-file-utils
-          desktop-file-validate /usr/share/applications/sidewise.desktop
-          echo "PROGRAM=sidewise" >> "$GITHUB_ENV"
-      - name: Take the AppImage
-        if: startsWith(matrix.system, 'fedora')
-        run: |
-          dnf install -y -q git xorg-x11-server-Xvfb xauth mesa-dri-drivers mesa-libEGL mesa-libGL libxkbcommon-x11 libXcursor libXi libX11-xcb
-          chmod +x ./*.AppImage
-          # Containers can't mount the files in it.
-          echo "APPIMAGE_EXTRACT_AND_RUN=1" >> "$GITHUB_ENV"
-          echo "PROGRAM=$(echo "$PWD"/*.AppImage)" >> "$GITHUB_ENV"
-      - run: xvfb-run -a -s "-screen 0 1400x900x24" packaging/check.sh "$PROGRAM" pictures
-      # Most desktops use Wayland today, where the window takes another way.
-      - name: Start it on a Wayland desktop as well
-        if: matrix.system == 'ubuntu:24.04'
-        run: |
-          apt-get install -y --no-install-recommends weston
-          weston --backend=headless-backend.so --socket=wayland-9 --idle-time=0 &
-          trap "kill $!" EXIT
-          sleep 3
-          WAYLAND_DISPLAY=wayland-9 packaging/check.sh "$PROGRAM" pictures/wayland
-      - id: name
-        run: echo "of=$(echo '${{ matrix.system }}' | tr ':' '-')" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v6
-        with: { name: "pictures-${{ steps.name.outputs.of }}", path: pictures, if-no-files-found: error }
-
-  windows-program:
+  windows:
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -142,51 +87,7 @@ jobs:
         run: rustup toolchain install "$RUST" --profile minimal && rustup default "$RUST"
       - run: cargo build --release --locked
       - uses: actions/upload-artifact@v6
-        with: { name: windows-program, path: target/release/sidewise.exe, if-no-files-found: error }
-
-  windows:
-    needs: [licenses, windows-program]
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v6
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends nsis zip
-      - uses: actions/download-artifact@v7
-        with: { path: Sidewise, pattern: "{licenses,windows-program}", merge-multiple: true }
-      - name: Make the installer, and an archive for those who can't install anything
-        run: |
-          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-          sed 's/$/\r/' LICENSE > Sidewise/LICENSE.txt
-          sed -i 's/\r*$/\r/' Sidewise/THIRD-PARTY.txt
-          mkdir packages
-          makensis -V2 -WX -DVERSION="$version" -DFILES="$PWD/Sidewise" -DOUT="$PWD/packages/Sidewise-$version-windows-setup.exe" packaging/windows/installer.nsi
-          zip -9 -r "packages/Sidewise-$version-windows.zip" Sidewise
-          ls -l packages
-      - uses: actions/upload-artifact@v6
-        with: { name: windows, path: packages, if-no-files-found: error }
-
-  windows-check:
-    needs: windows
-    runs-on: windows-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v6
-      - uses: actions/download-artifact@v7
-        with: { name: windows }
-      - name: Install
-        run: |
-          setup=$(echo ./Sidewise-*-windows-setup.exe)
-          MSYS2_ARG_CONV_EXCL='*' "$setup" /S
-          ls -l "$LOCALAPPDATA/Programs/Sidewise"
-          ls -l "$APPDATA/Microsoft/Windows/Start Menu/Programs/Sidewise.lnk"
-      - run: packaging/check.sh '"$LOCALAPPDATA/Programs/Sidewise/sidewise.exe"' pictures
-      - uses: actions/upload-artifact@v6
-        with: { name: pictures-windows, path: pictures, if-no-files-found: error }
-      - name: Uninstall
-        run: |
-          MSYS2_ARG_CONV_EXCL='*' "$LOCALAPPDATA/Programs/Sidewise/uninstall.exe" /S
-          sleep 5
-          [ ! -e "$LOCALAPPDATA/Programs/Sidewise" ]
+        with: { name: program-windows, path: target/release/sidewise.exe, if-no-files-found: error }
 
   macos:
     needs: licenses
@@ -200,23 +101,136 @@ jobs:
           rustup default "$RUST"
       - uses: actions/download-artifact@v7
         with: { name: licenses }
-      - run: packaging/macos/build.sh THIRD-PARTY.txt packages
+      - run: packaging/macos/build.sh THIRD-PARTY.txt app
       - uses: actions/upload-artifact@v6
-        with: { name: macos, path: packages, if-no-files-found: error }
-      - name: Install
+        with: { name: program-macos, path: app, if-no-files-found: error }
+
+  # Everything that people can install, from packaging/installwerk.toml. It could be made
+  # on any system, but only a Mac can seal what is meant for Macs.
+  packages:
+    needs: [licenses, linux, windows, macos]
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v7
+        with: { path: built }
+      - name: Put the programs where Installwerk expects them
         run: |
-          hdiutil attach -nobrowse -mountpoint /tmp/sidewise packages/*.dmg
-          cp -R /tmp/sidewise/Sidewise.app /Applications
-          hdiutil detach /tmp/sidewise
-          codesign --verify --strict --verbose=2 /Applications/Sidewise.app
-          lipo -archs /Applications/Sidewise.app/Contents/MacOS/sidewise
-      - run: packaging/check.sh /Applications/Sidewise.app/Contents/MacOS/sidewise pictures
+          mkdir packaging/dist
+          for system in linux windows macos; do mv "built/program-$system" "packaging/dist/$system"; done
+          for system in linux windows; do
+            cp LICENSE "packaging/dist/$system/LICENSE.txt"
+            cp built/licenses/THIRD-PARTY.txt "packaging/dist/$system"
+          done
+          echo "SIDEWISE_VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" >> "$GITHUB_ENV"
+      - uses: rWin-exe/installwerk@v1
+        with: { project: packaging }
+      - run: ls -l packaging/out
       - uses: actions/upload-artifact@v6
-        with: { name: pictures-macos, path: pictures, if-no-files-found: error }
+        with: { name: packages, path: packaging/out, if-no-files-found: error }
+
+  # The packages for the package managers of Linux.
+  check-packages:
+    needs: packages
+    strategy:
+      fail-fast: false
+      matrix:
+        system: ["debian:12", "ubuntu:22.04", "ubuntu:24.04", "ubuntu:26.04", "fedora:latest"]
+    runs-on: ubuntu-latest
+    container: ${{ matrix.system }}
+    timeout-minutes: 15
+    env:
+      XDG_RUNTIME_DIR: /tmp
+      LIBGL_ALWAYS_SOFTWARE: 1
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v7
+        with: { name: packages }
+      - name: Install it
+        run: |
+          if command -v dnf; then
+            dnf install -y -q ./sidewise-*.rpm
+            dnf install -y -q git xorg-x11-server-Xvfb xauth mesa-dri-drivers
+          else
+            apt-get update
+            # Without anything that is only recommended, so that a missing library shows.
+            apt-get install -y --no-install-recommends ./sidewise_*.deb
+            apt-get install -y --no-install-recommends git xvfb xauth libgl1-mesa-dri
+          fi
+      - run: xvfb-run -a -s "-screen 0 1400x900x24" packaging/check.sh sidewise pictures
+      # Most desktops use Wayland today, where the window takes another way.
+      - name: Start it on a Wayland desktop as well
+        if: matrix.system == 'ubuntu:24.04'
+        run: |
+          apt-get install -y --no-install-recommends weston
+          weston --backend=headless-backend.so --socket=wayland-9 --idle-time=0 &
+          desktop=$!
+          trap 'kill $desktop' EXIT
+          sleep 3
+          WAYLAND_DISPLAY=wayland-9 packaging/check.sh sidewise pictures/wayland
+      - name: Remove it
+        run: |
+          if command -v dnf; then dnf remove -y -q sidewise; else apt-get remove -y sidewise; fi
+          [ ! -e /opt/sidewise ] && [ ! -e /usr/bin/sidewise ]
+      - id: name
+        run: echo "of=$(echo '${{ matrix.system }}' | tr ':' '-')" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v6
+        with: { name: "pictures-${{ steps.name.outputs.of }}", path: pictures, if-no-files-found: error }
+
+  # The installers with their own window, here without it and without any question.
+  check-installer:
+    needs: packages
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v7
+        with: { name: packages }
+      - name: Install it
+        run: |
+          case "$RUNNER_OS" in
+            Linux) setup=$(echo ./Sidewise-Setup-*.run); chmod +x "$setup" ;;
+            Windows) setup=$(echo ./Sidewise-Setup-*.exe) ;;
+            macOS)
+              for file in ./*-macos.zip; do ditto -x -k "$file" unpacked; done
+              # With a broken seal, a Mac refuses to open what somebody has downloaded.
+              for app in unpacked/*.app; do codesign --verify --strict --verbose=2 "$app"; done
+              setup="unpacked/Install Sidewise.app/Contents/MacOS/installer" ;;
+          esac
+          "$setup" --silent
+          echo "SETUP=$setup" >> "$GITHUB_ENV"
+          # Where a new terminal looks for programs.
+          case "$RUNNER_OS" in
+            Windows)
+              powershell -NoProfile -Command "[Environment]::GetEnvironmentVariable('Path', 'User')" |
+                tr -d '\r' | tr ';' '\n' >> "$GITHUB_PATH" ;;
+            *) echo "$HOME/.local/bin" >> "$GITHUB_PATH" ;;
+          esac
+      - name: Start it by its name, alone and from Git
+        run: |
+          command -v sidewise
+          if [ "$RUNNER_OS" = Linux ]; then
+            sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb xauth libgl1-mesa-dri libegl1 libxkbcommon-x11-0
+            xvfb-run -a -s "-screen 0 1400x900x24" packaging/check.sh sidewise pictures
+          else
+            packaging/check.sh sidewise pictures
+          fi
+      - name: Remove it
+        run: |
+          "$SETUP" --uninstall --silent
+          sleep 3
+          ! command -v sidewise
+      - uses: actions/upload-artifact@v6
+        with: { name: "pictures-${{ runner.os }}", path: pictures, if-no-files-found: error }
 
   release:
     if: github.event_name == 'workflow_dispatch'
-    needs: [tests, linux-check, windows-check, macos]
+    needs: [tests, check-packages, check-installer]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -224,7 +238,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: actions/download-artifact@v7
-        with: { path: packages, pattern: "{linux,windows,macos}", merge-multiple: true }
+        with: { name: packages, path: packages }
       - name: Write the draft
         env:
           GH_TOKEN: ${{ github.token }}
@@ -233,9 +247,11 @@ jobs:
           cd packages
           sha256sum -- * > SHA256SUMS.txt
           if [ "$(gh release view "v$version" --json isDraft --jq .isDraft 2> /dev/null)" = true ]; then
-            # There is one from an earlier try. What was written into it stays.
+            # There is one from an earlier try. It gets the new files, and its text stays.
             gh release edit "v$version" --target "$GITHUB_SHA"
-            gh release upload "v$version" --clobber -- *
+            gh release view "v$version" --json assets --jq '.assets[].name' |
+              while read -r file; do gh release delete-asset "v$version" "$file" --yes; done
+            gh release upload "v$version" -- *
           else
             gh release create "v$version" --draft --target "$GITHUB_SHA" --generate-notes --title "Sidewise $version" -- *
           fi
