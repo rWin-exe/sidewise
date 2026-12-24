@@ -18,6 +18,10 @@ env:
   CARGO_TERM_COLOR: always
   # A newer one may ask for other things; change the number to try it.
   RUST: "1.97.0"
+  BUILT: |
+    ~/.cargo/registry/index
+    ~/.cargo/registry/cache
+    target
 
 defaults:
   run:
@@ -43,18 +47,22 @@ jobs:
         run: |
           rustup toolchain install "$RUST" --profile minimal --component clippy --component rustfmt
           rustup default "$RUST"
-      - uses: actions/cache@v5
+      - name: Fetch what was built before
+        id: before
+        uses: actions/cache/restore@v5
         with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            target
+          path: ${{ env.BUILT }}
           key: tests-${{ runner.os }}-${{ env.RUST }}-${{ hashFiles('Cargo.lock', 'Cargo.toml') }}
+          # When a library changes, all others are still the same.
+          restore-keys: tests-${{ runner.os }}-${{ env.RUST }}-
       - name: Check the formatting
         if: runner.os == 'Linux'
         run: cargo fmt --check
       - name: Look for doubtful code
         run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Build the tests
+        id: build
+        run: cargo test --locked --no-run
       - name: Run the tests
         run: cargo test --locked
       # DirectX takes the graphics card away when its driver is updated or hangs.
@@ -71,3 +79,10 @@ jobs:
           name: lost-graphics-card
           path: lost.png
           if-no-files-found: error
+      # Also when a test failed: on Windows it takes ten minutes to build everything again.
+      - name: Keep what was built
+        if: "!cancelled() && steps.build.outcome == 'success' && steps.before.outputs.cache-hit != 'true'"
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ env.BUILT }}
+          key: ${{ steps.before.outputs.cache-primary-key }}
