@@ -198,7 +198,7 @@ jobs:
             Windows) setup=$(echo ./Sidewise-Setup-*.exe) ;;
             macOS)
               for file in ./*-macos.zip; do ditto -x -k "$file" unpacked; done
-              # With a broken seal, a Mac refuses to open what somebody has downloaded.
+              # Without an intact seal, Macs with Apple chips refuse what somebody has downloaded.
               for app in unpacked/*.app; do codesign --verify --strict --verbose=2 "$app"; done
               setup="unpacked/Install Sidewise.app/Contents/MacOS/installer" ;;
           esac

@@ -7,6 +7,7 @@
 # the same one, by which the desktops of Linux find its icon.
 id = "sidewise"
 name = "Sidewise"
+# The one in Cargo.toml; packages.yml passes it on.
 version = "{env:SIDEWISE_VERSION}"
 publisher = "rWin-exe"
 website = "https://github.com/rWin-exe/sidewise"
@@ -40,21 +41,23 @@ commands = [
 accent = "#1f5fd0"
 
 # Most libraries are only loaded once the window opens, so nobody can find them in the program.
+# The last two packages of each list show dialogs for files and open folders.
 [requirements]
 windows = "10"
 deb = [
   "libdbus-1-3", "libegl1", "libfontconfig1", "libgl1", "libwayland-client0", "libwayland-cursor0",
   "libwayland-egl1", "libx11-6", "libx11-xcb1", "libxcursor1", "libxi6", "libxkbcommon0", "libxkbcommon-x11-0",
+  "xdg-desktop-portal | zenity", "xdg-utils",
 ]
 rpm = [
   "libdbus-1.so.3()(64bit)", "libEGL.so.1()(64bit)", "libfontconfig.so.1()(64bit)", "libGL.so.1()(64bit)",
   "libwayland-client.so.0()(64bit)", "libwayland-cursor.so.0()(64bit)", "libwayland-egl.so.1()(64bit)",
   "libX11.so.6()(64bit)", "libX11-xcb.so.1()(64bit)", "libXcursor.so.1()(64bit)", "libXi.so.6()(64bit)",
-  "libxkbcommon.so.0()(64bit)", "libxkbcommon-x11.so.0()(64bit)",
+  "libxkbcommon.so.0()(64bit)", "libxkbcommon-x11.so.0()(64bit)", "xdg-desktop-portal", "xdg-utils",
 ]
 
-# This signature names nobody, it only seals the installer. Without it, a Mac calls a
-# downloaded one damaged and offers no way to open it. Only Macs have this command.
+# This signature names nobody, it only seals the installer. Macs with Apple chips ask for
+# one on everything that comes from the Internet. Only Macs have this command.
 [signing]
 macos = 'codesign --force --sign - "{file}"'
 
