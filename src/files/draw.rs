@@ -4,6 +4,7 @@ use super::rows::Row;
 use super::*;
 use crate::command::keys_of;
 use crate::icons::{self, Icon};
+use crate::text::places;
 use crate::text::search;
 use crate::theme::{self, Palette, brighter, solid, tint};
 use crate::widgets::{self, Tool, Typed, spots};
@@ -323,8 +324,9 @@ impl FileView {
                 // In long lines the first place that differs has to be seen.
                 let far = |(p, r): &(usize, Rect)| {
                     let line = self.regions.get(i)?.r[*p].clone().next()?;
-                    let mark = self.marks_of(*p, line, st).first()?.start;
-                    let x = m.x_of(ui, &self.panes[*p].doc.lines[line][..mark], usize::MAX);
+                    let mark = self.marks_of(*p, line, st).first()?.clone();
+                    let text = &self.panes[*p].doc.lines[line];
+                    let x = m.places(ui, text).spans(places::letters(text, mark)).first()?.0;
                     let room = r.width() - self.numbers(*p, m) - 14.0;
                     (x > room - m.cell * 8.0).then_some(x - room / 3.0)
                 };
@@ -338,7 +340,7 @@ impl FileView {
         for (p, r) in texts {
             if sideways == Some(*p) && !st.wrap {
                 let c = self.panes[*p].caret;
-                let x = m.x_of(ui, &self.panes[*p].doc.lines[c.line], c.col);
+                let x = m.places(ui, &self.panes[*p].doc.lines[c.line]).cursor(c.col, self.panes[*p].goal);
                 let room = r.width() - self.numbers(*p, m) - 14.0;
                 let hx = self.panes[*p].hx;
                 let far = m.cell * 4.0;
@@ -581,30 +583,39 @@ impl FileView {
                 }
                 on.text(pos2(numbers - 7.0, y + m.row / 2.0), Align2::RIGHT_CENTER, l + 1, small.clone(), ink);
             }
-            // The place of a byte of this row on screen.
-            let x_at = |byte: usize| left + m.x_of(ui, &text[..byte.clamp(bytes.start, bytes.end) - bytes.start], usize::MAX);
-            let covers = |r: &Range<usize>| r.start < bytes.end && r.end > bytes.start;
+            let places = m.places(ui, text);
+            // Where bytes of the line stand in this row.
+            let boxes = |r: &Range<usize>| {
+                let inside = |byte: usize| byte.clamp(bytes.start, bytes.end) - bytes.start;
+                let spans = places.spans(places::letters(text, inside(r.start)..inside(r.end)));
+                // Signs that nobody can see still show as a thin line.
+                spans.into_iter().map(|(a, b)| Rect::from_min_max(pos2(left + a, y + 1.0), pos2(left + b.max(a + 2.0), y + m.row - 1.0)))
+            };
             let c = st.colors.modified;
             let strong = tint([c[0], c[1], c[2], c[3].saturating_mul(2).min(150)]);
-            for r in self.marks_of(p, l, st).iter().filter(|r| covers(r)) {
-                on_text.rect_filled(Rect::from_min_max(pos2(x_at(r.start), y + 1.0), pos2(x_at(r.end), y + m.row - 1.0)), 2.0, strong);
+            for r in self.marks_of(p, l, st).iter().flat_map(boxes) {
+                on_text.rect_filled(r, 2.0, strong);
             }
-            for r in find.map_or(vec![], |re| search::in_line(re, line)).iter().filter(|r| covers(r)) {
-                let r = Rect::from_min_max(pos2(x_at(r.start), y + 1.0), pos2(x_at(r.end), y + m.row - 1.0));
+            for r in find.map_or(vec![], |re| search::in_line(re, line)).iter().flat_map(boxes) {
                 on_text.rect(r, 2.0, pal.hit, Stroke::new(1.0_f32, pal.warn), StrokeKind::Inside);
             }
             if sel_a < sel_b && sel_a.line <= l && l <= sel_b.line {
                 let from = if l == sel_a.line { sel_a.col.max(letters.start) } else { letters.start };
                 let to = if l == sel_b.line { sel_b.col.min(letters.end) } else { letters.end };
                 if from <= to {
-                    let x = |col: usize| left + m.x_of(ui, text, col - letters.start);
-                    let more = if l < sel_b.line && letters.end == usize::MAX { m.cell * 0.6 } else { 0.0 };
-                    on_text.rect_filled(whole_row(x(from), x(to) + more), 0.0, select);
+                    let mut all = places.spans(from - letters.start..to - letters.start);
+                    // The end of the line is selected as well.
+                    if l < sel_b.line && letters.end == usize::MAX {
+                        places::join(&mut all, (places.width, places.width + m.cell * 0.6));
+                    }
+                    for (a, b) in all {
+                        on_text.rect_filled(whole_row(left + a, left + b), 0.0, select);
+                    }
                 }
             }
-            m.paint(ui, &on_text, line, bytes.clone(), spans.get(l).map_or(&[], |s| s), (left, y), clip, pal, st.show_spaces);
+            m.paint(ui, &on_text, line, bytes.clone(), &places, spans.get(l).map_or(&[], |s| s), (left, y), clip, pal, st.show_spaces);
             if here && letters.start <= pane.caret.col && pane.caret.col < letters.end {
-                let x = left + m.x_of(ui, text, pane.caret.col - letters.start);
+                let x = left + places.cursor(pane.caret.col - letters.start, pane.goal);
                 self.caret(ui, &on_text, rect, (x, y), m, pal);
             }
         }

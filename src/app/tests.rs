@@ -228,6 +228,56 @@ fn another_window_goes_on_with_the_same() {
     assert_eq!(d.text(0), "one\ntwo");
 }
 
+/// Hebrew runs from right to left, also between words that don't.
+#[test]
+fn letters_go_where_the_mouse_is() {
+    let (mut d, _) = Desk::files(&["0123456789ab\nsay שלום now\n0123456789ab\n", "x"]);
+    let at = |line: usize, cells: f32| format!("click line 0 {line} @ {} 5", cells * 7.8255);
+    // The word begins on its right side, and it goes on where it ends: on the left.
+    d.go(&format!("{}; type א", at(2, 7.8)));
+    assert_eq!(d.text(0).lines().nth(1), Some("say אשלום now"));
+    d.go(&format!("key Ctrl+Z; {}; type ת", at(2, 4.2)));
+    assert_eq!(d.text(0).lines().nth(1), Some("say שלוםת now"));
+    // What stands behind the word is hit as well.
+    d.go(&format!("key Ctrl+Z; {}; type !", at(2, 12.1)));
+    assert_eq!(d.text(0).lines().nth(1), Some("say שלום now!"));
+    // Up and down stay in the same place on screen.
+    d.go(&format!("key Ctrl+Z; {}; key Down; type *", at(1, 5.0)));
+    assert_eq!(d.text(0).lines().nth(1), Some("say שלו*ם now"));
+    d.go(&format!("key Ctrl+Z; {}; key Down; key Down; type *", at(1, 5.0)));
+    assert_eq!(d.text(0).lines().nth(2), Some("01234*56789ab"));
+    d.go(&format!("key Ctrl+Z; {}; key Up; key Up; type *", at(3, 5.0)));
+    assert_eq!(d.text(0).lines().next(), Some("01234*56789ab"));
+    // A double click takes the word.
+    d.go(&format!("key Ctrl+Z; {}; type hello", at(2, 6.2).replace("click", "double")));
+    assert_eq!(d.text(0).lines().nth(1), Some("say hello now"));
+}
+
+/// These keys once ended the program, and with it everything that wasn't saved.
+#[test]
+fn hebrew_in_a_field() {
+    let (mut d, _) = Desk::files(&["say שלום now\nשלום עולם", "x"]);
+    let said = |d: &mut Desk| {
+        d.go("key Ctrl+A; key Ctrl+C");
+        d.copied.clone()
+    };
+    d.go("key Ctrl+F; type שלום; key End; key Ctrl+Delete; key Home; key End");
+    assert_eq!(said(&mut d), "שלום");
+    d.go("key End; key Backspace; type ם; key Ctrl+Backspace; type a");
+    assert_eq!(said(&mut d), "a");
+    d.go("type abc עולם; key Ctrl+A; key Ctrl+X; key Ctrl+V; key ArrowLeft; key Delete");
+    assert_eq!(said(&mut d), "abc עול");
+    // The mouse finds the letters where they are: the word ends on its left side.
+    let field = spots::find("Find on this side").unwrap();
+    let at = |x: f32| format!("click Find on this side @ {x} {}", field.height() / 2.0);
+    d.go(&format!("type שלום; {}; type <", at(2.0)));
+    assert_eq!(said(&mut d), "שלום<");
+    d.go(&format!("type שלום; {}; type >", at(field.width() - 5.0)));
+    assert_eq!(said(&mut d), ">שלום");
+    d.go("type שלום עולם; double Find on this side; triple Find on this side; type x");
+    assert_eq!(said(&mut d), "x");
+}
+
 #[test]
 fn typing_and_saving() {
     let (mut d, f) = Desk::files(&["one\ntwo\n", "one\ntwo\n"]);
@@ -795,7 +845,7 @@ fn play_wildly(d: &mut Desk, seed: u64, steps: usize) {
         let m = ["", "", "", "Ctrl+", "Ctrl+", "Shift+", "Alt+", "Ctrl+Shift+", "Shift+Alt+", "Ctrl+Alt+"][rnd(10)];
         let step = match rnd(12) {
             0..=3 => format!("key {m}{}", keys[rnd(keys.len())]),
-            4 => "type ab c".to_string(),
+            4 => ["type ab c", "type לא"][rnd(2)].to_string(),
             5..=7 => format!("{} {x} {y}", ["click", "click", "right", "double", "triple", "middle", "ctrl-click", "shift-click"][rnd(8)]),
             // Most buttons are near the top.
             8 => format!("click {} {}", rnd(700), rnd(100)),
@@ -822,7 +872,8 @@ fn play_wildly(d: &mut Desk, seed: u64, steps: usize) {
 }
 
 fn wild_files(seed: u64) {
-    let text: String = (0..60).map(|i| format!("\tline {i} of some words;\n")).collect();
+    let say = |i: usize| if i % 9 == 4 { "says (שלום عالم) 42 times" } else { "of some words" };
+    let text: String = (0..60).map(|i| format!("\tline {i} {};\n", say(i))).collect();
     let other = text.replace("line 7", "Line 7").replace("line 30 of", "").replace("\tline 31 of some words;\n", "");
     let third = text.replace("line 7", "x").replace("line 50", "ä 漢字 → 😀");
     let (mut d, _) = Desk::files(&[text.as_str(), &other, &third][..2 + seed as usize % 2]);

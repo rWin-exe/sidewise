@@ -1,7 +1,7 @@
 //! The start page: what to compare, and what was compared last.
 use super::*;
 use crate::paths::{names, places};
-use eframe::egui::{CursorIcon, Painter, Role, UiBuilder, WidgetInfo};
+use eframe::egui::{CursorIcon, FontId, Painter, Role, UiBuilder, WidgetInfo};
 
 /// The page doesn't get wider than this, however large the window is.
 const WIDTH: f32 = 860.0;
@@ -77,11 +77,15 @@ fn past(ui: &mut Ui, n: usize, paths: &[PathBuf], folders: bool) -> Option<Choic
     icons::draw(p, Rect::from_center_size(pos2(r.left() + 22.0, r.center().y), vec2(20.0, 20.0)), icon, pal.accent);
     let width = r.width() - 88.0;
     let big = theme::text(13.5);
-    p.text(pos2(r.left() + 46.0, r.top() + 5.0), Align2::LEFT_TOP, widgets::fit_path(ui, &names(paths), &big, width), big, pal.ink);
+    let write = |y: f32, text: &str, font: &FontId, ink: Color32| {
+        let words = p.layout_job(crate::field::name_job(text, font, ink));
+        p.galley(pos2(r.left() + 46.0, r.top() + y), words, ink);
+    };
+    write(5.0, &widgets::fit_path(ui, &names(paths), &big, width), &big, pal.ink);
     let small = theme::text(11.5);
     let each = width / paths.len() as f32 - 14.0;
     let line: Vec<String> = paths.iter().map(|x| widgets::fit_path(ui, &x.display().to_string(), &small, each)).collect();
-    p.text(pos2(r.left() + 46.0, r.top() + 25.0), Align2::LEFT_TOP, line.join("  ·  "), small, pal.soft);
+    write(25.0, &line.join("  ·  "), &small, pal.soft);
     if x.on_hover_text("Take it off the list").clicked() {
         return Some(Choice::Forget(Some(n)));
     }

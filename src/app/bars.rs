@@ -557,7 +557,7 @@ fn tab(ui: &mut Ui, id: Id, icon: Icon, title: &str, on: bool, dot: bool) -> (bo
     let font = theme::text(13.0);
     let short = widgets::fit_path(ui, title, &font, 260.0);
     let ink = if on { p.ink } else { p.soft };
-    let words = ui.painter().layout_no_wrap(short, font, ink);
+    let words = ui.painter().layout_job(crate::field::name_job(&short, &font, ink));
     let (r, _) = ui.allocate_exact_size(vec2(words.size().x + 62.0, 31.0), Sense::hover());
     let resp = ui.interact(r, id.with("tab"), Sense::click());
     let cross = Rect::from_center_size(pos2(r.right() - 16.0, r.center().y), vec2(20.0, 20.0));

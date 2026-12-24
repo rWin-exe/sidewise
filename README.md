@@ -73,13 +73,14 @@ Start it again after a correction: the draft gets the new packages and keeps its
 
 | Place | What it does |
 |---|---|
-| `src/text` | reading texts, comparing and merging them, coloring, structure, reports and patches |
+| `src/text` | reading texts, comparing and merging them, coloring, structure, reports and patches, and in which order letters stand on screen |
 | `src/files` | the view of two or three files |
 | `src/folders` | the view of two folders, copying and bringing them in line |
 | `src/view.rs` | what every kind of comparison has to offer the window |
 | `src/app` | what the window shows: menus, tabs, start page, options, dialogs |
 | `src/window.rs` | the window itself, and another one when the graphics card stops |
 | `src/widgets.rs`, `src/theme.rs` | buttons, fields and menus that all of them share, and their colors |
+| `src/field.rs` | how names, paths and fields are drawn in languages that run from right to left |
 | `src/command.rs` | everything the program can be told to do, and the keys for it |
 | `src/disk.rs` | the only place that changes files |
 | `src/settings.rs` | the options, and how several windows share them |

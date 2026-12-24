@@ -6,6 +6,7 @@ mod command;
 #[cfg(target_os = "linux")]
 mod desktop;
 mod disk;
+mod field;
 mod files;
 mod folders;
 mod icons;

@@ -1,7 +1,9 @@
 //! Buttons, dialogs and notices shared by the whole program.
 use crate::command::{Cmd, keys_of};
+use crate::field;
 use crate::icons::{self, Icon};
 use crate::paths;
+use crate::text::order;
 use crate::theme;
 use eframe::egui::containers::menu::{MenuButton, MenuConfig};
 use eframe::egui::{
@@ -114,8 +116,17 @@ fn main_button(ui: &mut Ui, t: &str, size: Vec2) -> Response {
 }
 
 /// Shows a field to type into. The name is for those who can't see what it is for.
-pub fn field(ui: &mut Ui, edit: TextEdit, name: &str) -> Response {
-    let r = ui.add(edit).accessible_name(name);
+pub fn field(ui: &mut Ui, text: &mut String, name: &str, with: impl FnOnce(TextEdit) -> TextEdit) -> Response {
+    named(ui, text, name, false, with)
+}
+
+/// The same for a path.
+pub fn field_for_path(ui: &mut Ui, text: &mut String, name: &str, with: impl FnOnce(TextEdit) -> TextEdit) -> Response {
+    named(ui, text, name, true, with)
+}
+
+fn named(ui: &mut Ui, text: &mut String, name: &str, path: bool, with: impl FnOnce(TextEdit) -> TextEdit) -> Response {
+    let r = field::show(ui, text, path, with).accessible_name(name);
     if r.has_focus() {
         ring(ui, r.rect, 6);
     }
@@ -231,7 +242,10 @@ pub fn menu<R>(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui) -> R) -> Resp
 
 /// An entry of a menu, with the keys that do the same.
 pub fn entry(ui: &mut Ui, sign: Option<Sign>, enabled: bool, name: &str, keys: &str) -> Response {
-    let mut parts = Atoms::new(name);
+    let mut parts = match name.chars().any(order::runs_back) {
+        true => Atoms::new(field::name_job(name, &egui::TextStyle::Button.resolve(ui.style()), Color32::PLACEHOLDER)),
+        false => Atoms::new(name),
+    };
     if let Some(sign) = sign {
         parts.push_left(Atom::paint(Vec2::splat(SIGN), move |ui, a| sign.draw(ui, a.rect, false)));
     }
@@ -430,12 +444,14 @@ pub enum Typed {
 /// A field that shows a path and takes another one with Enter. While nobody types,
 /// the middle of a long path is left out, because its end matters most.
 pub fn path_field(ui: &mut Ui, id: Id, text: &mut String, hint: &str, name: &str) -> (Response, Option<Typed>) {
-    let edit = |t| TextEdit::singleline(t).id(id).hint_text(hint).desired_width(f32::INFINITY).align(Align2::LEFT_CENTER);
+    fn look<'e>(e: TextEdit<'e>, id: Id, hint: &str) -> TextEdit<'e> {
+        e.id(id).hint_text(hint.to_string()).desired_width(f32::INFINITY).align(Align2::LEFT_CENTER)
+    }
     if !ui.memory(|m| m.has_focus(id)) {
         let font = egui::TextStyle::Body.resolve(ui.style());
         let room = ui.available_width() - 2.0 * ui.spacing().button_padding.x - 2.0;
         let mut short = fit_path(ui, text, &font, room);
-        let r = field(ui, edit(&mut short), name);
+        let r = field_for_path(ui, &mut short, name, |e| look(e, id, hint));
         // Whoever hears the path instead of seeing it needs all of it.
         ui.ctx().accesskit_node_builder(r.id, |n| n.set_value(text.as_str()));
         if r.gained_focus() {
@@ -445,7 +461,7 @@ pub fn path_field(ui: &mut Ui, id: Id, text: &mut String, hint: &str, name: &str
         let left = r.lost_focus().then_some(Typed::Left);
         return (r, left);
     }
-    let r = field(ui, edit(text), name);
+    let r = field_for_path(ui, text, name, |e| look(e, id, hint));
     let done = r.lost_focus().then(|| match ui.input(|i| i.key_pressed(Key::Enter)) && !text.trim().is_empty() {
         true => Typed::Path(paths::typed(text)),
         false => Typed::Left,

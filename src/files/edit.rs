@@ -190,11 +190,14 @@ impl FileView {
         let c = pane.caret;
         let text = &pane.doc.lines[c.line];
         let (row, start) = self.rows.of_letter(p, c.line, c.col, text);
-        let goal = pane.goal.unwrap_or_else(|| {
-            let part: String = text.chars().skip(start).take(c.col - start).collect();
-            m.x_of(ui, &part, usize::MAX)
-        });
         let rows = &self.rows.rows[p];
+        let goal = pane.goal.unwrap_or_else(|| {
+            let bytes = match rows[row] {
+                Row::Line { part, .. } => self.rows.part(p, part as usize, text).1,
+                Row::Fold { .. } => 0..text.len(),
+            };
+            m.places(ui, &text[bytes]).cursor(c.col - start, None)
+        });
         let step = |r: usize, n: isize| r.saturating_add_signed(n).min(rows.len() - 1);
         let mut r = step(row, n);
         if matches!(rows[r], Row::Fold { .. }) {
@@ -204,7 +207,7 @@ impl FileView {
             let line = line as usize;
             let text = &pane.doc.lines[line];
             let (letters, bytes) = self.rows.part(p, part as usize, text);
-            let col = (letters.start + m.col_at(ui, &text[bytes], goal)).min(letters.end.max(1) - 1);
+            let col = (letters.start + m.places(ui, &text[bytes]).gap_at(goal)).min(letters.end.max(1) - 1);
             self.move_to(p, Pos { line, col }, select);
             self.panes[p].goal = Some(goal);
         }
@@ -338,7 +341,8 @@ impl FileView {
         };
         let text = &self.panes[p].doc.lines[line];
         let (letters, bytes) = self.rows.part(p, part, text);
-        let col = (letters.start + m.col_at(ui, &text[bytes], at.x - left)).min(letters.end.max(1) - 1);
+        let places = m.places(ui, &text[bytes]);
+        let col = (letters.start + places.gap_at(at.x - left)).min(letters.end.max(1) - 1);
         let to = Pos { line, col };
         let (a, b) = self.panes[p].selection();
         if resp.triple_clicked() || (pressed && at.x < numbers && !shift) {
@@ -375,7 +379,9 @@ impl FileView {
                 ui.ctx().request_repaint();
             }
         }
-        self.panes[p].goal = None;
+        // Where the direction of a text changes, the cursor stands where the mouse is.
+        let here = places.cursor(col - letters.start, Some(at.x - left));
+        self.panes[p].goal = (self.panes[p].caret == to).then_some(here);
         if pressed || menu {
             let hit = self.live().find(|i| self.shown(*i, p).is_some() && self.regions[*i].r[p].contains(&line));
             self.active = hit;

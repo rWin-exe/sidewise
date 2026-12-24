@@ -8,8 +8,7 @@ use crate::theme;
 use crate::widgets::{self, Tool, spots};
 use eframe::egui::text::{LayoutJob, TextFormat};
 use eframe::egui::{
-    Align, Button, Color32, FontId, Frame, Key, Margin, Modifiers, RichText, Role, ScrollArea, Sense, Stroke, TextEdit, Ui, WidgetInfo,
-    vec2,
+    Align, Button, Color32, FontId, Frame, Key, Margin, Modifiers, RichText, Role, ScrollArea, Sense, Stroke, Ui, WidgetInfo, vec2,
 };
 use regex::Regex;
 
@@ -132,8 +131,8 @@ impl FileView {
                 if ui.memory(|m| m.has_focus(id)) {
                     step = enter(ui);
                 }
-                let edit = TextEdit::singleline(&mut self.find.query.text).id(id).hint_text("Find on this side").desired_width(240.0);
-                let field = widgets::field(ui, edit, "Find on this side");
+                let hint = "Find on this side";
+                let field = widgets::field(ui, &mut self.find.query.text, hint, |e| e.id(id).hint_text(hint).desired_width(240.0));
                 if std::mem::take(&mut self.find.grab) {
                     field.request_focus();
                     let end = self.find.query.text.chars().count();
@@ -198,8 +197,8 @@ impl FileView {
                     ui.add_space(22.0);
                     let id = self.id.with("replace");
                     one |= ui.memory(|m| m.has_focus(id)) && enter(ui).is_some();
-                    let edit = TextEdit::singleline(&mut self.find.with).id(id).hint_text("Replace with").desired_width(240.0);
-                    widgets::field(ui, edit, "Replace with");
+                    let hint = "Replace with";
+                    widgets::field(ui, &mut self.find.with, hint, |e| e.id(id).hint_text(hint).desired_width(240.0));
                     let any = !self.find.hits.is_empty();
                     let r = ui.add_enabled(any, Button::new("Replace"));
                     spots::note("Replace", r.rect);
@@ -423,8 +422,8 @@ impl FileView {
         if let Some(mut text) = self.goto.take() {
             let last = self.panes[self.focus].doc.lines.len();
             let answer = widgets::dialog(ctx, "Go to line", 300.0, |ui| {
-                let edit = TextEdit::singleline(&mut text).hint_text(format!("1 to {last}")).desired_width(f32::INFINITY);
-                let field = widgets::field(ui, edit, "Number of the line");
+                let hint = format!("1 to {last}");
+                let field = widgets::field(ui, &mut text, "Number of the line", |e| e.hint_text(hint).desired_width(f32::INFINITY));
                 widgets::take_cursor(ui, &field);
                 widgets::answers(ui, &["Cancel", "Go"])
             });

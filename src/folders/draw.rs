@@ -8,7 +8,7 @@ use crate::when::date_text;
 use crate::widgets::{self, Tool, Typed, spots};
 use eframe::egui::{
     Align, Align2, Color32, Event as Input, EventFilter, FontId, Frame, Key, Margin, Rect, Response, RichText, Role, ScrollArea, Sense,
-    Stroke, StrokeKind, TextEdit, Ui, UiBuilder, Vec2, WidgetInfo, pos2, text::LayoutJob, vec2,
+    Stroke, StrokeKind, Ui, UiBuilder, Vec2, WidgetInfo, pos2, text::LayoutJob, vec2,
 };
 use std::sync::atomic::Ordering;
 
@@ -299,7 +299,7 @@ impl FolderView {
             let icon = Rect::from_center_size(pos2(x + 24.0, y), Vec2::splat(16.0));
             icons::draw(&name, icon, if it.dir { Icon::Folder } else { Icon::File }, if it.dir { pal.accent } else { pal.soft });
             let text = m.name.to_string_lossy();
-            let g = name.layout_no_wrap(text.to_string(), sizes.font.clone(), ink);
+            let g = name.layout_job(crate::field::name_job(&text, &sizes.font, ink));
             let at = pos2(x + 37.0, y - g.size().y / 2.0);
             if hit {
                 name.rect_filled(Rect::from_min_size(at, g.size()).expand2(vec2(3.0, 0.0)), 3.0, pal.hit);
@@ -535,7 +535,7 @@ impl FolderView {
                     });
                 }
                 let hint = if self.find.inside { "Find text in the files" } else { "Find a file or folder" };
-                let field = widgets::field(ui, TextEdit::singleline(&mut self.find.text).id(id).hint_text(hint).desired_width(260.0), hint);
+                let field = widgets::field(ui, &mut self.find.text, hint, |e| e.id(id).hint_text(hint).desired_width(260.0));
                 if std::mem::take(&mut self.find.grab) {
                     field.request_focus();
                 }
@@ -631,8 +631,8 @@ impl FolderView {
                     let b = ui.button("Choose…");
                     spots::note("Choose…", b.rect);
                     browse = b.clicked();
-                    let edit = TextEdit::singleline(target).hint_text("Folder to copy into").desired_width(f32::INFINITY);
-                    widgets::field(ui, edit, "Folder to copy into");
+                    let hint = "Folder to copy into";
+                    widgets::field_for_path(ui, target, hint, |e| e.hint_text(hint).desired_width(f32::INFINITY));
                 });
                 widgets::heading(ui, "Folders around the files");
                 widgets::choice(ui, keep, Keep::Relative, "Keep them below the selected items");
@@ -702,7 +702,7 @@ impl FolderView {
     /// The field for a name, and below it why the last one couldn't be used.
     fn name_field(ui: &mut Ui, text: &mut String, fresh: bool, wrong: &Option<String>) {
         let id = ui.scope_id().with("name");
-        let field = widgets::field(ui, TextEdit::singleline(text).id(id).desired_width(f32::INFINITY), "name");
+        let field = widgets::field(ui, text, "name", |e| e.id(id).desired_width(f32::INFINITY));
         if fresh {
             field.request_focus();
             // Whoever renames a file rarely means its ending.

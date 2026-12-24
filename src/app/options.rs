@@ -207,7 +207,7 @@ fn filters(ui: &mut Ui, f: &mut FolderRules) {
             }
         });
         ui.add_enabled_ui(*on, |ui| {
-            widgets::field(ui, TextEdit::singleline(text).hint_text(hint).desired_width(f32::INFINITY), &format!("{name}:"));
+            widgets::field(ui, text, &format!("{name}:"), |e| e.hint_text(hint).desired_width(f32::INFINITY));
         });
     }
     if usual {

@@ -105,7 +105,7 @@ impl App {
         let answer = if help.keys {
             widgets::dialog(ctx, "Shortcuts", 560.0, |ui| {
                 let hint = "Look for a command or a key";
-                let field = widgets::field(ui, TextEdit::singleline(&mut help.filter).hint_text(hint).desired_width(f32::INFINITY), hint);
+                let field = widgets::field(ui, &mut help.filter, hint, |e| e.hint_text(hint).desired_width(f32::INFINITY));
                 widgets::take_cursor(ui, &field);
                 ui.add_space(4.0);
                 let height = (ctx.content_rect().height() - 260.0).clamp(160.0, 520.0);
