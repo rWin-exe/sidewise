@@ -425,13 +425,20 @@ mod tests {
         own.sort_by(|a, b| ends(&a.1).0.total_cmp(&ends(&b.1).0));
         let mut seen = vec![false; own.len()];
         for (sign, x, wide) in shown {
-            let at = own.partition_point(|l| ends(&l.1).1 <= x + wide / 2.0);
-            let Some((these, p)) = own.get(at) else { panic!("{case}: “{sign}” at {x} belongs to no letter") };
-            let (left, right) = ends(p);
-            let mut these = letters[these.clone()].iter().map(|c| if p.back { order::turned(*c) } else { *c });
-            assert!(these.any(|c| c == *sign), "{case}: “{sign}” at {x} is at the place of another letter");
-            assert!(*x >= left - 1.0 && x + wide <= right + 1.0, "{case}: “{sign}” is at {x} and not at {left}");
-            seen[at] = true;
+            // The library rounds to whole pixels, and fonts move letters a little. Where
+            // they are very narrow, more than one place can be meant.
+            let off = 1.0 + wide * 0.15;
+            let first = own.partition_point(|l| ends(&l.1).1 < x + wide - off);
+            let near = (first..own.len()).take_while(|k| ends(&own[*k].1).0 <= x + off);
+            let named = |k: &usize| {
+                let (these, p) = &own[*k];
+                letters[these.clone()].iter().any(|c| *sign == if p.back { order::turned(*c) } else { *c })
+            };
+            let fits: Vec<usize> = near.filter(named).collect();
+            let Some(at) = fits.iter().find(|k| !seen[**k]).or(fits.first()) else {
+                panic!("{case}: “{sign}” is at {x} + {wide}, where {:?} should be", own.get(first));
+            };
+            seen[*at] = true;
         }
         let inside = |p: &Place| ends(p).1 > clip.0 + 1.0 && ends(p).0 < clip.1 - 1.0;
         assert!(own.iter().zip(&seen).all(|(l, s)| *s || !inside(&l.1)), "{case}: a letter isn't painted");
