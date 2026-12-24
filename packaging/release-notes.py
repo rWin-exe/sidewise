@@ -36,7 +36,8 @@ install = re.sub(r"\| `(\S+)` \|", rf"| [`\1`]({HOME}/releases/download/v{VERSIO
 # The first sentence leads to this very page.
 install = install.split("\n\n", 1)[1]
 limits = section("README.md", "Known limits")
-about = Path("README.md").read_text("utf-8").split("\n\n")[2].replace("\n", " ")
+# Above it are only pictures.
+about = next(part for part in Path("README.md").read_text("utf-8").split("\n\n") if part[0].isalpha()).replace("\n", " ")
 print(
     f"{about}\n\n{install}\n\nThe README tells how to [use it with Git]({HOME}#use-it-with-git).\n\n"
     f"## New in {VERSION}\n\n{section('CHANGELOG.md', VERSION)}\n\n## Known limits\n\n{limits}".replace("](#", f"]({HOME}#")
