@@ -383,8 +383,8 @@ mod tests {
         new_folders(&sides[1..], "new").unwrap();
         assert!(new_folders(&sides, "new").is_err() && !sides[0].join("new").exists());
         assert!(new_folders(&sides, "a/b").is_err() && new_folders(&sides, "other").is_ok() && sides[1].join("other").is_dir());
-        // On Linux these are two files, and none of them may get lost.
-        #[cfg(target_os = "linux")]
+        // On Linux and FreeBSD these are two files, and none of them may get lost.
+        #[cfg(not(any(windows, target_os = "macos")))]
         {
             put(dir.join("a.txt"), "small");
             assert!(rename(&[dir.join("a.txt")], "A.txt").is_err());

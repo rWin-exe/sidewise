@@ -3,7 +3,7 @@
 mod app;
 mod args;
 mod command;
-#[cfg(target_os = "linux")]
+#[cfg(not(any(windows, target_os = "macos")))]
 mod desktop;
 mod disk;
 mod field;

@@ -1,7 +1,7 @@
 //! Opens the window. Should the graphics card stop working, another window goes on
 //! with the same comparisons.
 use crate::app::App;
-#[cfg(target_os = "linux")]
+#[cfg(not(any(windows, target_os = "macos")))]
 use crate::desktop;
 #[cfg(debug_assertions)]
 use crate::robot::Robot;
@@ -9,7 +9,7 @@ use crate::shot::Shot;
 use crate::{icons, theme};
 use eframe::egui::{Ui, ViewportBuilder, ViewportCommand};
 use eframe::{CreationContext, NativeOptions};
-#[cfg(target_os = "linux")]
+#[cfg(not(any(windows, target_os = "macos")))]
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
@@ -68,7 +68,7 @@ impl Window<'_> {
         {
             self.card = Card::new(cc);
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(not(any(windows, target_os = "macos")))]
         if self.shot.is_some() {
             use winit::raw_window_handle::HasWindowHandle;
             let _ = cc.window_handle().ok().and_then(|w| desktop::stay_behind(w.as_raw()));
@@ -201,7 +201,7 @@ fn options(app: &App, picture: bool) -> NativeOptions {
             b.with_activate_ignoring_other_apps(false);
         }));
     }
-    #[cfg(target_os = "linux")]
+    #[cfg(not(any(windows, target_os = "macos")))]
     match desktop::choose() {
         desktop::System::X11 => {
             options.event_loop_builder = Some(Box::new(|b| {

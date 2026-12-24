@@ -87,7 +87,7 @@ pub fn start(p: Pick, _: &egui::Context) -> Picking {
     Picking(rx)
 }
 
-/// Some Linux desktops have no dialog for files. The library tries two ways, and only
+/// Some desktops of Linux and FreeBSD have no dialog for files. The library tries two ways, and only
 /// its log mentions that the second one has failed as well. To the person it would
 /// look as if nothing had happened.
 struct Log;
@@ -131,7 +131,7 @@ pub fn start(p: Pick, ctx: &egui::Context) -> Picking {
             Want::Folder => d.pick_folder(),
         };
         if NO_DIALOG.swap(false, Ordering::Relaxed) {
-            let why = "This desktop has no dialog for choosing files. Install zenity or xdg-desktop-portal to get one.";
+            let why = "This desktop has no dialog for choosing files. Install zenity to get one.";
             crate::note::post(crate::note::Note::warn(why));
         }
         let _ = tx.send(answer.map(|f| p.complete(f)));

@@ -256,8 +256,7 @@ mod tests {
             if x == y {
                 continue;
             }
-            let out =
-                std::process::Command::new("patch").args(["--quiet", "--no-backup-if-mismatch", "-F0"]).arg(&f).arg(&p).output().unwrap();
+            let out = std::process::Command::new("patch").args(["--quiet", "-F0"]).arg(&f).arg(&p).output().unwrap();
             let now = std::fs::read_to_string(&f).unwrap_or_default();
             assert_eq!(now, y, "round {round}: {}\n{}", String::from_utf8_lossy(&out.stdout), std::fs::read_to_string(&p).unwrap());
         }

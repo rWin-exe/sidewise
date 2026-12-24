@@ -60,7 +60,7 @@ pub fn read(args: impl IntoIterator<Item = OsString>) -> Result<Args, String> {
                 out.merge = Some([full(next(three)?), full(next(three)?), full(next(three)?)]);
             }
             _ if name.starts_with("--") => return Err(format!("{name} isn't known. Try --help.")),
-            // This is how menus and file managers of Linux hand files over.
+            // This is how menus and file managers of Linux and FreeBSD hand files over.
             _ => out.paths.push(crate::paths::of_address(&name).unwrap_or_else(|| full(a))),
         }
     }

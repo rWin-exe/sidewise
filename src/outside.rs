@@ -57,7 +57,7 @@ fn select_in_file_manager(p: &Path) -> Result<(), String> {
     launch(std::process::Command::new("open").arg("-R").arg(p))
 }
 
-/// Most Linux file managers can select a file; if not, its folder is opened.
+/// Most file managers of Linux and FreeBSD can select a file; if not, its folder is opened.
 #[cfg(not(any(windows, target_os = "macos")))]
 fn select_in_file_manager(p: &Path) -> Result<(), String> {
     let letter = |b: &u8| if b.is_ascii_alphanumeric() || b"/._-~".contains(b) { (*b as char).to_string() } else { format!("%{b:02X}") };

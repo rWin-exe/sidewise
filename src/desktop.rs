@@ -1,4 +1,4 @@
-//! Chooses between the two window systems of Linux desktops.
+//! Chooses between the two window systems of the desktops of Linux and FreeBSD.
 //!
 //! Through Wayland the window library can't take dropped files, but it can
 //! through X11, which Wayland desktops offer as well. Only on enlarged screens

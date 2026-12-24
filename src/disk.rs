@@ -40,13 +40,13 @@ pub fn write(path: &Path, bytes: &[u8], keep_old: bool) -> io::Result<()> {
     })();
     let done = match (whole, &old) {
         (Ok(_), None) => std::fs::rename(&near, path),
-        (Ok(new), Some(old)) if can_swap(old, &new) => match swap(&near, path, old) {
+        (Ok(new), Some(old)) if can_swap(path, old, &new) => match swap(&near, path, old) {
             // Windows can fail half way: the old file is gone, the new one isn't there yet.
             Err(_) if !path.exists() => std::fs::rename(&near, path),
             Err(_) => refill(path, bytes),
             ok => ok,
         },
-        // Another owner or a shared file: only its contents may change.
+        // It would lose its owner or something else: only its contents may change.
         (Ok(_), Some(_)) => refill(path, bytes),
         // The folder may forbid new files while the file itself is writable.
         (Err(e), Some(_)) if e.kind() == ErrorKind::PermissionDenied => refill(path, bytes),
@@ -67,10 +67,52 @@ fn refill(path: &Path, bytes: &[u8]) -> io::Result<()> {
     })
 }
 
+/// Whether a new file can take the place of an old one and nothing gets lost.
 #[cfg(unix)]
-fn can_swap(old: &Metadata, new: &Metadata) -> bool {
+fn can_swap(_path: &Path, old: &Metadata, new: &Metadata) -> bool {
     use std::os::unix::fs::MetadataExt;
+    #[cfg(target_os = "freebsd")]
+    {
+        use std::os::freebsd::fs::MetadataExt as _;
+        if old.st_flags() != new.st_flags() || has_notes(_path) {
+            return false;
+        }
+    }
     old.nlink() == 1 && (old.uid(), old.gid()) == (new.uid(), new.gid())
+}
+
+/// Whether a file has rights for single people, or something that other programs
+/// noted about it. Here nobody passes that on to a new file, so the old one stays.
+#[cfg(target_os = "freebsd")]
+fn has_notes(file: &Path) -> bool {
+    use std::ffi::{CString, c_char, c_int, c_void};
+    use std::ptr::null_mut;
+    unsafe extern "C" {
+        fn acl_get_file(file: *const c_char, kind: c_int) -> *mut c_void;
+        fn acl_is_trivial_np(rights: *mut c_void, answer: *mut c_int) -> c_int;
+        fn acl_free(rights: *mut c_void) -> c_int;
+        fn extattr_list_file(file: *const c_char, space: c_int, names: *mut c_void, size: usize) -> isize;
+    }
+    /// The notes of people. The system has a space of its own.
+    const USER: c_int = 1;
+    /// ZFS and UFS keep rights in different ways, and only know their own.
+    const KINDS: [c_int; 2] = [4, 2];
+    let Ok(file) = CString::new(file.as_os_str().as_encoded_bytes()) else { return false };
+    // Safety: the name ends with a zero and lives until the end. Rights are only looked
+    // at if there are some, and freed once.
+    let beyond_the_usual = |kind| unsafe {
+        let rights = acl_get_file(file.as_ptr(), kind);
+        if rights.is_null() {
+            return false;
+        }
+        let mut usual = 0;
+        acl_is_trivial_np(rights, &mut usual);
+        acl_free(rights);
+        usual == 0
+    };
+    // Safety: without a place for the names, it only tells how long they are.
+    let size = unsafe { extattr_list_file(file.as_ptr(), USER, null_mut(), 0) };
+    size > 0 || KINDS.into_iter().any(beyond_the_usual)
 }
 
 /// Puts a finished file in the place of an old one.
@@ -120,7 +162,7 @@ fn notes(file: &Path) -> rustix::io::Result<std::collections::BTreeMap<Vec<u8>, 
 }
 
 #[cfg(windows)]
-fn can_swap(_: &Metadata, _: &Metadata) -> bool {
+fn can_swap(_: &Path, _: &Metadata, _: &Metadata) -> bool {
     true
 }
 
@@ -267,6 +309,36 @@ mod tests {
         std::fs::File::open(&real).unwrap().set_modified(std::time::UNIX_EPOCH).unwrap();
         copy(&real, &dir.join("copy.sh"), true).unwrap();
         assert_eq!(std::fs::metadata(dir.join("copy.sh")).unwrap().modified().unwrap(), std::time::UNIX_EPOCH);
+    }
+
+    /// Rights for single people, and what other programs noted about a file: FreeBSD
+    /// can't pass them on, so such a file isn't replaced but gets new contents.
+    #[cfg(target_os = "freebsd")]
+    #[test]
+    fn notes_about_a_file_stay() {
+        use std::os::unix::fs::MetadataExt;
+        let f = folder("notes").join("file.txt");
+        let ways: [&[&str]; 5] = [
+            &["true"],
+            &["chflags", "nodump"],
+            &["setextattr", "user", "color", "red"],
+            // UFS and ZFS write these in different ways.
+            &["setfacl", "-m", "user:4321:rw"],
+            &["setfacl", "-m", "user:4321:rw::allow"],
+        ];
+        for (n, way) in ways.iter().enumerate() {
+            let _ = std::fs::remove_file(&f);
+            put(f.clone(), "old");
+            let done = std::process::Command::new(way[0]).args(&way[1..]).arg(&f).output().unwrap();
+            if !done.status.success() {
+                eprintln!("not possible on this disk: {way:?}, {}", String::from_utf8_lossy(&done.stderr));
+                continue;
+            }
+            let number = f.metadata().unwrap().ino();
+            write(&f, b"new", false).unwrap();
+            assert_eq!(read(&f), "new");
+            assert_eq!(f.metadata().unwrap().ino() == number, n > 0, "{way:?}");
+        }
     }
 
     /// Rights for single people, and what other programs noted about a file.

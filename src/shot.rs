@@ -42,8 +42,9 @@ impl Shot {
     pub fn frame(&mut self, ctx: &Context) {
         self.frames += 1;
         ctx.request_repaint();
-        let settled = self.frames >= FRAMES || (self.frames > FEW && self.begun.elapsed() > SLOW);
-        if settled && self.asked.is_none_or(|t| t.elapsed() > AGAIN) {
+        // One frame later than `settled`, so that the robot gets its turn first.
+        let ready = self.frames >= FRAMES || (self.frames > FEW + 1 && self.begun.elapsed() > SLOW);
+        if ready && self.asked.is_none_or(|t| t.elapsed() > AGAIN) {
             self.asked = Some(Instant::now());
             let file = self.file.clone();
             ctx.send_viewport_cmd(ViewportCommand::Screenshot(ScreenshotCallback::new(move |image| {
