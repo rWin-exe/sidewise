@@ -1,4 +1,5 @@
-# Checks every change on all systems that Sidewise is made for.
+# Checks every change on all systems that Sidewise is made for: Linux, Windows, macOS and
+# FreeBSD.
 name: Tests
 
 on:
@@ -22,6 +23,9 @@ env:
     ~/.cargo/registry/index
     ~/.cargo/registry/cache
     target
+
+  ZIG: ziglang==0.17.1
+  ZIGBUILD: cargo-zigbuild==0.25.1
 
 defaults:
   run:
@@ -80,6 +84,47 @@ jobs:
           path: lost.png
           if-no-files-found: error
       # Also when a test failed: on Windows it takes ten minutes to build everything again.
+      - name: Keep what was built
+        if: "!cancelled() && steps.build.outcome == 'success' && steps.before.outputs.cache-hit != 'true'"
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ env.BUILT }}
+          key: ${{ steps.before.outputs.cache-primary-key }}
+
+  # GitHub has no computers with FreeBSD. Linux builds the tests, and they run in a virtual
+  # machine.
+  freebsd:
+    name: FreeBSD
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_BUILD_TARGET: x86_64-unknown-freebsd
+      CARGO_TARGET_X86_64_UNKNOWN_FREEBSD_RUNNER: ${{ github.workspace }}/.github/freebsd.sh try
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install Rust, Zig and the virtual machine
+        run: |
+          rustup toolchain install "$RUST" --profile minimal --component clippy --target "$CARGO_BUILD_TARGET"
+          rustup default "$RUST"
+          pip install --break-system-packages "$ZIGBUILD" "$ZIG"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86
+      - name: Fetch what was built before
+        id: before
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ env.BUILT }}
+          key: tests-FreeBSD-${{ env.RUST }}-${{ hashFiles('Cargo.lock', 'Cargo.toml') }}
+          restore-keys: tests-FreeBSD-${{ env.RUST }}-
+      - name: Look for doubtful code
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Build the tests
+        id: build
+        run: cargo-zigbuild test --locked --no-run
+      - run: .github/freebsd.sh start 15
+      - name: Run the tests
+        run: cargo-zigbuild test --locked
       - name: Keep what was built
         if: "!cancelled() && steps.build.outcome == 'success' && steps.before.outputs.cache-hit != 'true'"
         uses: actions/cache/save@v5
