@@ -10,17 +10,23 @@ computer; the program never goes online.
 The [releases](https://github.com/rWin-exe/sidewise/releases) have a file for each
 system:
 
-| System | File |
-|---|---|
-| Windows 10 and later | `Sidewise-Setup-…-windows-x64.exe` |
-| macOS 11 and later | `Sidewise-Setup-…-macos.zip`; unpack it and open “Install Sidewise” |
-| Debian 12, Ubuntu 22.04 and later | `sidewise_…_amd64.deb`, with `sudo apt install ./sidewise_…_amd64.deb` |
-| Fedora and its relatives | `sidewise-….x86_64.rpm`, with `sudo dnf install ./sidewise-….x86_64.rpm` |
-| Other Linux systems | `Sidewise-Setup-…-linux-x64.run`; make it executable and start it |
+| System | File | How to install it |
+|---|---|---|
+| Windows 10 and later | `Sidewise-Setup-…-windows-x64.exe` | open it |
+| macOS 11 and later | `Sidewise-Setup-…-macos.zip` | unpack it and open “Install Sidewise” |
+| Debian 12, Ubuntu 22.04 and later | `sidewise_…_amd64.deb` | `sudo apt install ./sidewise_…_amd64.deb` |
+| Fedora and its relatives | `sidewise-….x86_64.rpm` | `sudo dnf install ./sidewise-….x86_64.rpm` |
+| Arch Linux, Manjaro | `sidewise-…-x86_64.pkg.tar.zst` | `sudo pacman -U sidewise-…-x86_64.pkg.tar.zst` |
+| Void Linux with glibc | `sidewise-….x86_64.xbps` | `xbps-rindex -a sidewise-….x86_64.xbps`, then `sudo xbps-install -R . sidewise` |
+| Solus | `sidewise-…-x86_64.eopkg` | `sudo eopkg install sidewise-…-x86_64.eopkg` |
+| Alpine Linux | `sidewise-….x86_64.apk` | as `root`: `apk add --allow-untrusted ./sidewise-….x86_64.apk` |
+| [FreeBSD 14](#freebsd) and later | `sidewise-…-freebsd-x64.pkg` | as `root`: `pkg install ./sidewise-…-freebsd-x64.pkg` |
+| Other Linux systems | `Sidewise-Setup-…-linux-x64.run` | make it executable and start it |
 
-`Sidewise-Portable-…` holds only the program. Unpack it anywhere and start it.
+`Sidewise-Portable-…` holds only the program. Unpack it anywhere and start it. All files
+are for Intel and AMD processors, and those for Macs also for Apple chips.
 
-The files have no paid signature, so the system asks before the first start. On
+The files have no paid signature, so Windows and macOS ask before the first start. On
 Windows choose “More info” and “Run anyway”; on a Mac open the system settings,
 “Privacy & Security”, and choose “Open anyway”.
 
@@ -47,18 +53,43 @@ their own way.
 Once it is installed, every new terminal knows `sidewise`. With the portable version,
 write the whole path of the program instead of the first `sidewise` between the quotes.
 
+## FreeBSD
+
+Sidewise runs on FreeBSD 14 and later, on Intel and AMD processors, with X11 and with
+Wayland. The package brings the libraries along that it needs; use `pkg install`, because
+`pkg add` doesn't do that. Without `root`, `Sidewise-Setup-…-freebsd-x64.run` installs it
+for one person: make the file executable and start it. The libraries have to be there
+then, as on every computer with a desktop.
+
+Everything works as on the other systems. What is special about FreeBSD:
+
+- Files are chosen in the dialog of the desktop. Many desktops have none here, so the
+  package brings `zenity` along, which has one.
+- When you save a file, its access lists stay, those of ZFS and those of UFS, and so do
+  its extended attributes and flags. Such a file gets new contents, while all others are
+  replaced as a whole.
+- Deleted files go to the trash of the desktop, `~/.local/share/Trash`.
+- The options are in `~/.config/sidewise`.
+
+To build it there, `pkg install rust` is enough. Linux can build it for FreeBSD as well,
+with the tools that [`packages.yml`](.github/workflows/packages.yml) uses:
+
+    cargo zigbuild --release --target x86_64-unknown-freebsd
+
 ## Build it
 
     cargo run --release -- LEFT RIGHT
 
 needs Rust 1.95 or later and what Rust itself asks for: a C compiler on Linux, the
-Xcode command line tools on a Mac, the Visual Studio build tools on Windows. The
-finished program is `target/release/sidewise`.
+Xcode command line tools on a Mac, the Visual Studio build tools on Windows, and nothing
+else on FreeBSD. The finished program is `target/release/sidewise`.
 
-GitHub runs the tests on all three systems with every push. The installers are made by
-[Installwerk](https://github.com/rWin-exe/installwerk). When something about them
-changes, GitHub builds them, installs Sidewise on fresh computers, starts it there and
-removes it again. To publish a new version:
+GitHub runs the tests on all four systems with every push. The installers and packages
+are made by [Installwerk](https://github.com/rWin-exe/installwerk). When something about
+them changes, GitHub builds them, installs Sidewise on each of the systems above, starts
+it there and removes it again. For FreeBSD this happens in virtual machines.
+
+To publish a new version:
 
 1. Raise `version` in `Cargo.toml`, build once and commit both `Cargo` files.
 2. On the page of this repository open “Actions”, choose “Packages” on the left and
@@ -84,12 +115,12 @@ Start it again after a correction: the draft gets the new files and keeps its te
 | `src/disk.rs` | the only place that changes files |
 | `src/settings.rs` | the options, and how several windows share them |
 | `src/robot.rs`, `src/testing.rs` | a mouse and keyboard for the tests; not part of the finished program |
-| `packaging` | `installwerk.toml` describes the installers; `packages.yml` in `.github/workflows` makes and tries them |
+| `packaging` | `installwerk.toml` describes the installers and packages; `packages.yml` in `.github/workflows` makes them and tries them with `try.sh` |
 
 A new kind of comparison implements `Comparison` from `src/view.rs` and gets a
 place in the enum `View` in `src/app.rs`; menus, tabs and closing work with it then.
 
-`cargo test` runs all tests, on all three systems. They only write below
+`cargo test` runs all tests, on all four systems. They only write below
 `target/test-files`. Some of them use random input, and can take longer to find
 more:
 

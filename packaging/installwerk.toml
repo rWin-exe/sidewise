@@ -1,10 +1,10 @@
 #:schema https://raw.githubusercontent.com/rWin-exe/installwerk/main/schema/installwerk.schema.json
 # Everything that people can install, made by Installwerk: https://github.com/rWin-exe/installwerk
-# The finished programs have to be in the folders dist/windows, dist/macos and dist/linux.
+# The finished programs have to be in the folders windows, macos, linux and freebsd of dist.
 
 [app]
 # New versions find the installed one by this name, so it must never change. The window has
-# the same one, by which the desktops of Linux find its icon.
+# the same one, by which the desktops of Linux and FreeBSD find its icon.
 id = "sidewise"
 name = "Sidewise"
 # The one in Cargo.toml; packages.yml passes it on.
@@ -15,7 +15,7 @@ support = "https://github.com/rWin-exe/sidewise/issues"
 copyright = "© 2026 rWin-exe"
 license = "../LICENSE"
 icon = "icon-1024.png"
-main = { windows = "sidewise.exe", macos = "Sidewise.app", linux = "sidewise" }
+main = { windows = "sidewise.exe", macos = "Sidewise.app", linux = "sidewise", freebsd = "sidewise" }
 
 [app.description]
 en = "Compares and merges files and folders side by side."
@@ -29,19 +29,20 @@ from = "dist/{os}"
 extension = "sidewise"
 name = { en = "Saved comparison", de = "Gespeicherter Vergleich" }
 mime = "application/x-sidewise"
-only = ["windows", "linux"]
+only = ["windows", "linux", "freebsd"]
 
 # So that Git and the terminal find the program by its name.
 [environment]
 commands = [
-  { windows = "sidewise.exe", macos = "Sidewise.app/Contents/MacOS/sidewise", linux = "sidewise" },
+  { windows = "sidewise.exe", macos = "Sidewise.app/Contents/MacOS/sidewise", linux = "sidewise", freebsd = "sidewise" },
 ]
 
 [design]
 accent = "#1f5fd0"
 
 # Most libraries are only loaded once the window opens, so nobody can find them in the program.
-# The last two packages of each list show dialogs for files and open folders.
+# The last two packages of each list show dialogs for files and open folders. Those with
+# "mesa" draw; where they are not named, they come along with others.
 [requirements]
 windows = "10"
 deb = [
@@ -55,12 +56,34 @@ rpm = [
   "libX11.so.6()(64bit)", "libX11-xcb.so.1()(64bit)", "libXcursor.so.1()(64bit)", "libXi.so.6()(64bit)",
   "libxkbcommon.so.0()(64bit)", "libxkbcommon-x11.so.0()(64bit)", "xdg-desktop-portal", "xdg-utils",
 ]
+pacman = [
+  "dbus", "fontconfig", "libglvnd", "libx11", "libxcursor", "libxi", "libxkbcommon", "libxkbcommon-x11", "wayland",
+  "xdg-desktop-portal-gtk", "xdg-utils",
+]
+xbps = [
+  "dbus-libs", "fontconfig", "libglvnd", "libX11", "libXcursor", "libXi", "libxkbcommon", "libxkbcommon-x11",
+  "mesa-dri", "wayland", "xdg-desktop-portal-gtk", "xdg-utils",
+]
+eopkg = [
+  "dbus", "fontconfig", "libglvnd", "libx11", "libxcursor", "libxi", "libxkbcommon", "mesalib", "wayland",
+  "xdg-desktop-portal-gtk", "xdg-utils",
+]
+apk = [
+  "dbus-libs", "fontconfig", "libx11", "libxcursor", "libxi", "libxkbcommon", "libxkbcommon-x11", "mesa-dri-gallium",
+  "mesa-egl", "mesa-gl", "wayland-libs-client", "wayland-libs-cursor", "wayland-libs-egl",
+  "xdg-desktop-portal-gtk", "xdg-utils",
+]
+# FreeBSD. Few of its desktops have a dialog that other programs can use, and zenity needs the least.
+pkg = [
+  "dbus", "fontconfig", "libglvnd", "libX11", "libXcursor", "libXi", "libxkbcommon", "wayland", "xdg-utils", "zenity",
+]
 
 # This signature names nobody, it only seals the installer. Macs with Apple chips ask for
 # one on everything that comes from the Internet. Only Macs have this command.
 [signing]
 macos = 'codesign --force --sign - "{file}"'
 
+# packages.yml also makes "apk" for Alpine Linux, in a second step with another program.
 [build]
-targets = ["windows-x64", "macos", "linux-x64"]
-formats = ["installer", "portable", "deb", "rpm"]
+targets = ["windows-x64", "macos", "linux-x64", "freebsd-x64"]
+formats = ["installer", "portable", "deb", "rpm", "pacman", "xbps", "eopkg", "pkg"]

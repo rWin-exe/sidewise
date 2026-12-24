@@ -1,9 +1,9 @@
-#!/usr/bin/env bash
+#!/bin/sh
 # Tries an installed Sidewise: alone, with three files, and from Git the way the
 # README describes it. Leaves a picture of each window.
 #
 #   packaging/check.sh 'PROGRAM, WRITTEN AS IN THE SETTINGS OF GIT' FOLDER
-set -euo pipefail
+set -eu
 sidewise=$1
 mkdir -p "$2"
 out=$(cd "$2" && pwd)

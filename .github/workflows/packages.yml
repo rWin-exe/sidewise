@@ -9,7 +9,15 @@ on:
     branches: ["**"]
     # Packages are tried whenever something about them changes, or about how the window
     # opens.
-    paths: ["packaging/**", "Cargo.*", "build.rs", ".cargo/**", "src/window.rs", ".github/workflows/packages.yml"]
+    paths:
+      - ".cargo/**"
+      - ".github/freebsd.sh"
+      - ".github/workflows/packages.yml"
+      - "Cargo.*"
+      - "build.rs"
+      - "packaging/**"
+      - "src/desktop.rs"
+      - "src/window.rs"
   workflow_dispatch:
 
 permissions:
@@ -22,6 +30,8 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   RUST: "1.97.0"
+  ZIG: ziglang==0.17.1
+  ZIGBUILD: cargo-zigbuild==0.25.1
 
 defaults:
   run:
@@ -78,6 +88,33 @@ jobs:
       - uses: actions/upload-artifact@v6
         with: { name: program-linux, path: target/release/sidewise, if-no-files-found: error }
 
+  # Zig brings the C libraries of other systems along, so Linux can build these as well.
+  freebsd-and-alpine:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: freebsd, target: x86_64-unknown-freebsd }
+          - { system: alpine, target: x86_64-unknown-linux-musl }
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # Otherwise the program for Alpine could not load what it needs to open a window.
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS: -C target-feature=-crt-static -C link-arg=-dynamic
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install Rust and Zig
+        run: |
+          rustup toolchain install "$RUST" --profile minimal --target ${{ matrix.target }}
+          rustup default "$RUST"
+          pip install --break-system-packages "$ZIGBUILD" "$ZIG"
+      - run: cargo zigbuild --release --locked --target ${{ matrix.target }}
+      - uses: actions/upload-artifact@v6
+        with:
+          name: program-${{ matrix.system }}
+          path: target/${{ matrix.target }}/release/sidewise
+          if-no-files-found: error
+
   windows:
     runs-on: windows-latest
     timeout-minutes: 30
@@ -108,7 +145,7 @@ jobs:
   # Everything that people can install, from packaging/installwerk.toml. It could be made
   # on any system, but only a Mac can seal what is meant for Macs.
   packages:
-    needs: [licenses, linux, windows, macos]
+    needs: [licenses, linux, freebsd-and-alpine, windows, macos]
     runs-on: macos-latest
     timeout-minutes: 15
     steps:
@@ -118,65 +155,79 @@ jobs:
       - name: Put the programs where Installwerk expects them
         run: |
           mkdir packaging/dist
-          for system in linux windows macos; do mv "built/program-$system" "packaging/dist/$system"; done
-          for system in linux windows; do
+          for system in linux freebsd windows macos; do mv "built/program-$system" "packaging/dist/$system"; done
+          for system in linux freebsd windows; do
             cp LICENSE "packaging/dist/$system/LICENSE.txt"
             cp built/licenses/THIRD-PARTY.txt "packaging/dist/$system"
           done
           echo "SIDEWISE_VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" >> "$GITHUB_ENV"
       - uses: rWin-exe/installwerk@v1
         with: { project: packaging }
+      - name: Make the package for Alpine, which holds another program
+        run: |
+          mv built/program-alpine/sidewise packaging/dist/linux
+          installwerk build packaging --target linux-x64 --format apk
       - run: ls -l packaging/out
       - uses: actions/upload-artifact@v6
         with: { name: packages, path: packaging/out, if-no-files-found: error }
 
-  # The packages for the package managers of Linux.
+  # Every package manager installs the package that was made for it.
   check-packages:
     needs: packages
     strategy:
       fail-fast: false
       matrix:
-        system: ["debian:12", "ubuntu:22.04", "ubuntu:24.04", "ubuntu:26.04", "fedora:latest"]
+        include:
+          - { system: debian-12, image: "debian:12" }
+          - { system: ubuntu-22.04, image: "ubuntu:22.04" }
+          - { system: ubuntu-24.04, image: "ubuntu:24.04" }
+          - { system: ubuntu-26.04, image: "ubuntu:26.04" }
+          - { system: fedora, image: "fedora:latest" }
+          - { system: arch, image: "archlinux:latest" }
+          - { system: void, image: "ghcr.io/void-linux/void-glibc-full:latest" }
+          - { system: solus, image: "silkeh/solus:base" }
+          - { system: alpine, image: "alpine:latest" }
     runs-on: ubuntu-latest
-    container: ${{ matrix.system }}
     timeout-minutes: 15
-    env:
-      XDG_RUNTIME_DIR: /tmp
-      LIBGL_ALWAYS_SOFTWARE: 1
     steps:
       - uses: actions/checkout@v6
       - uses: actions/download-artifact@v7
-        with: { name: packages }
-      - name: Install it
-        run: |
-          if command -v dnf; then
-            dnf install -y -q ./sidewise-*.rpm
-            dnf install -y -q git xorg-x11-server-Xvfb xauth mesa-dri-drivers
-          else
-            apt-get update
-            # Without anything that is only recommended, so that a missing library shows.
-            apt-get install -y --no-install-recommends ./sidewise_*.deb
-            apt-get install -y --no-install-recommends git xvfb xauth libgl1-mesa-dri
-          fi
-      - run: xvfb-run -a -s "-screen 0 1400x900x24" packaging/check.sh sidewise pictures
-      # Most desktops use Wayland today, where the window takes another way.
-      - name: Start it on a Wayland desktop as well
-        if: matrix.system == 'ubuntu:24.04'
-        run: |
-          apt-get install -y --no-install-recommends weston
-          weston --backend=headless-backend.so --socket=wayland-9 --idle-time=0 &
-          desktop=$!
-          trap 'kill $desktop' EXIT
-          sleep 3
-          WAYLAND_DISPLAY=wayland-9 packaging/check.sh sidewise pictures/wayland
-      - name: Remove it
-        run: |
-          if command -v dnf; then dnf remove -y -q sidewise; else apt-get remove -y sidewise; fi
-          [ ! -e /opt/sidewise ] && [ ! -e /usr/bin/sidewise ]
-      - id: name
-        run: echo "of=$(echo '${{ matrix.system }}' | tr ':' '-')" >> "$GITHUB_OUTPUT"
+        with: { name: packages, path: packages }
+      # Without a language, the package manager of Solus stops at the first umlaut.
+      - run: >
+          docker run --rm --volume "$PWD:/sidewise" --workdir /sidewise --env LC_ALL=C.UTF-8
+          ${{ matrix.image }} packaging/try.sh packages pictures
       - uses: actions/upload-artifact@v6
-        with: { name: "pictures-${{ steps.name.outputs.of }}", path: pictures, if-no-files-found: error }
+        with: { name: "pictures-${{ matrix.system }}", path: pictures, if-no-files-found: error }
+
+  # GitHub has no computers with FreeBSD, so this happens in a virtual machine.
+  check-freebsd:
+    needs: packages
+    strategy:
+      fail-fast: false
+      matrix:
+        version: [14, 15]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v7
+        with: { name: packages, path: packages }
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends qemu-system-x86
+      - run: .github/freebsd.sh start ${{ matrix.version }}
+      - run: .github/freebsd.sh put packaging packages/*freebsd-x64.pkg packages/*freebsd-x64.run
+      - run: .github/freebsd.sh run "ASSUME_ALWAYS_YES=yes packaging/try.sh packages pictures"
+      - name: Do the same with the installer
+        run: |
+          .github/freebsd.sh run '
+            set -ex
+            ./packages/*.run --silent
+            ~/.local/bin/sidewise --version
+            ./packages/*.run --uninstall --silent
+            [ ! -e ~/.local/bin/sidewise ]'
+      - run: .github/freebsd.sh get pictures
+      - uses: actions/upload-artifact@v6
+        with: { name: "pictures-freebsd-${{ matrix.version }}", path: pictures, if-no-files-found: error }
 
   # The installers with their own window, here without it and without any question.
   check-installer:
@@ -230,7 +281,7 @@ jobs:
 
   release:
     if: github.event_name == 'workflow_dispatch'
-    needs: [tests, check-packages, check-installer]
+    needs: [tests, check-packages, check-freebsd, check-installer]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
