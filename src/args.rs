@@ -60,7 +60,8 @@ pub fn read(args: impl IntoIterator<Item = OsString>) -> Result<Args, String> {
                 out.merge = Some([full(next(three)?), full(next(three)?), full(next(three)?)]);
             }
             _ if name.starts_with("--") => return Err(format!("{name} isn't known. Try --help.")),
-            _ => out.paths.push(full(a)),
+            // This is how menus and file managers of Linux hand files over.
+            _ => out.paths.push(crate::paths::of_address(&name).unwrap_or_else(|| full(a))),
         }
     }
     if out.merge.is_some() != out.result.is_some() {
@@ -89,6 +90,8 @@ mod tests {
         let full = |p: &str| std::path::absolute(p).unwrap();
         assert_eq!((m.merge, m.result), (Some([full("/m"), full("/b"), full("/t")]), Some(full("/r"))));
         assert_eq!(try_it("-- --help").unwrap().paths.len(), 1);
+        let files = try_it("file:///tmp/%C3%A4%20b.txt file:///C:/c.txt").unwrap().paths;
+        assert_eq!(files, [PathBuf::from("/tmp/ä b.txt"), PathBuf::from("C:/c.txt")]);
         assert!(try_it("--help").unwrap().say.unwrap().contains("--merge"));
         for bad in ["--merge /a /b", "--merge /a /b /c", "--result /r", "--screenshot", "--nonsense", "--merge /m /b /t --result /r /x"] {
             assert!(try_it(bad).is_err(), "{bad}");
