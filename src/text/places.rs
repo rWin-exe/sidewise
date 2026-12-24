@@ -104,20 +104,20 @@ pub fn join(spans: &mut Vec<(f32, f32)>, (a, b): (f32, f32)) {
     }
 }
 
-/// Which signs belong to which letter of a text that runs from left to right. Usually
-/// each letter has one, even if it's empty. In some languages, such as Tamil, a letter can
-/// consist of several; `alone` tells how many there are if a part is drawn by itself.
+/// Which signs belong to which letter of a text that runs from left to right. Letters that
+/// are put together, such as an "e" and its accent, share their signs, because these can
+/// stand in any order: in Hindi some vowels are drawn before the letter they follow.
+/// Usually there are as many signs as letters, some of them empty. If not, `alone` tells
+/// how many a part of the text has by itself.
 pub fn match_forth(text: &str, signs: usize, mut alone: impl FnMut(&str) -> usize) -> Vec<Range<usize>> {
-    let count = text.chars().count();
-    if signs == count {
-        return (0..count).map(|n| n..n + 1).collect();
-    }
+    let usual = signs == text.chars().count();
     let mut out: Vec<Range<usize>> = vec![];
     let mut next = 0;
     for part in text.graphemes(true) {
-        let to = (next + alone(part)).min(signs);
+        let letters = part.chars().count();
+        let to = (next + if usual { letters } else { alone(part) }).min(signs);
         out.push(next..to);
-        out.extend(part.chars().skip(1).map(|_| to..to));
+        out.extend((1..letters).map(|_| to..to));
         next = to;
     }
     // Nothing that is drawn gets lost.
@@ -140,4 +140,42 @@ pub fn match_back(letters: &[char], signs: &[(char, f32)]) -> Option<Vec<Option<
         next = n + 1;
     }
     Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn letters_and_their_signs() {
+        let forth = |text: &str, signs: usize| match_forth(text, signs, |p| if p == "கொ" { 3 } else { p.chars().count() });
+        assert_eq!(forth("abc", 3), [0..1, 1..2, 2..3]);
+        assert_eq!(forth("e\u{301}x", 3), [0..2, 2..2, 2..3]);
+        // The vowel of this syllable stands before its consonant.
+        assert_eq!(forth("हिन", 3), [0..2, 2..2, 2..3]);
+        // Two letters, three signs.
+        assert_eq!(forth("கொக", 4), [0..3, 3..3, 3..4]);
+        // Whatever the library does, nothing breaks.
+        assert_eq!((forth("ab", 5), forth("abc", 1), forth("", 0)), (vec![0..1, 1..5], vec![0..1, 1..1, 1..1], vec![]));
+        // From right to left, with empty signs behind the others.
+        let back = |letters: &str, signs: &[(char, f32)]| match_back(&letters.chars().collect::<Vec<_>>(), signs);
+        assert_eq!(back("אבג", &[('ג', 5.0), ('ב', 5.0), ('א', 5.0), ('ב', 0.0)]), Some(vec![Some(2), Some(1), Some(0)]));
+        assert_eq!(back("לאב", &[('ב', 5.0), ('ל', 9.0)]), Some(vec![Some(1), None, Some(0)]));
+        assert_eq!(back("אב", &[('א', 5.0), ('ב', 5.0)]), None);
+    }
+
+    #[test]
+    fn spans_and_gaps() {
+        let place = |from, to, back| Place { from, to, back };
+        // "ab" and then two letters that run back, the first of them with a stroke.
+        let all = vec![place(0., 5., false), place(5., 10., false), place(20., 15., true), place(15., 15., true), place(15., 10., true)];
+        let back = Piece { letters: 2..5, bytes: 2..8, back: true };
+        let p = Places { even: None, all, pieces: vec![back], width: 20.0 };
+        assert_eq!(
+            (p.spans(1..3), p.spans(0..5), p.spans(3..4), p.spans(2..2)),
+            (vec![(5., 10.), (15., 20.)], vec![(0., 20.)], vec![(15., 20.)], vec![])
+        );
+        assert_eq!([-3.0, 2.0, 9.0, 11.0, 14.0, 16.0, 19.0, 30.0].map(|x| p.gap_at(x)), [0, 0, 2, 5, 4, 4, 2, 2]);
+        assert_eq!((p.cursor(2, None), p.cursor(2, Some(9.0)), p.cursor(5, None), p.cursor(9, None)), (20.0, 10.0, 10.0, 10.0));
+    }
 }

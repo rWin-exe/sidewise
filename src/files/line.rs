@@ -416,16 +416,20 @@ mod tests {
         let all = places.spans(0..n);
         assert!(all.len() <= 1 && all.iter().all(|a| a.0.abs() < 0.1 && (a.1 - places.width).abs() < 0.1), "{case}: {all:?}");
         // Every sign is painted at the place of its letter, and no letter is left out.
-        let mut own: Vec<(char, Place)> =
-            (0..n).map(|i| (letters[i], places.of(i))).filter(|l| l.1.from != l.1.to && l.0 != '\t').collect();
+        // Letters without room of their own share the place of the one before.
         let ends = |p: &Place| (p.from.min(p.to), p.from.max(p.to));
+        let room = |i: usize| places.of(i).from != places.of(i).to;
+        let shared = |i: usize| i..(i + 1..n).find(|k| room(*k)).unwrap_or(n);
+        let real = (0..n).filter(|i| room(*i) && letters[*i] != '\t');
+        let mut own: Vec<(Range<usize>, Place)> = real.map(|i| (shared(i), places.of(i))).collect();
         own.sort_by(|a, b| ends(&a.1).0.total_cmp(&ends(&b.1).0));
         let mut seen = vec![false; own.len()];
         for (sign, x, wide) in shown {
             let at = own.partition_point(|l| ends(&l.1).1 <= x + wide / 2.0);
-            let Some((c, p)) = own.get(at) else { panic!("{case}: “{sign}” at {x} belongs to no letter") };
+            let Some((these, p)) = own.get(at) else { panic!("{case}: “{sign}” at {x} belongs to no letter") };
             let (left, right) = ends(p);
-            assert_eq!(if p.back { order::turned(*c) } else { *c }, *sign, "{case} at {x}");
+            let mut these = letters[these.clone()].iter().map(|c| if p.back { order::turned(*c) } else { *c });
+            assert!(these.any(|c| c == *sign), "{case}: “{sign}” at {x} is at the place of another letter");
             assert!(*x >= left - 1.0 && x + wide <= right + 1.0, "{case}: “{sign}” is at {x} and not at {left}");
             seen[at] = true;
         }
@@ -441,9 +445,9 @@ mod tests {
                 assert!(same(places.cursor(i, Some(first)), p.from), "{case} {i}");
                 assert!(same(places.cursor(places.gap_at(second), Some(second)), p.to), "{case} {i}");
             }
-            // Whatever changed can be seen.
+            // Whatever changed can be seen, at least at the letter before.
             let own = places.spans(i..i + 1);
-            assert!(own.len() == 1 && (own[0].1 > own[0].0 || i == 0 || places.width == 0.0), "{case} {i}: {own:?}");
+            assert!(own.len() == 1 && (own[0].1 > own[0].0 || !(0..i).any(room)), "{case} {i}: {own:?}");
             // For long texts this takes too long.
             if n > 1000 && i > 100 {
                 break;
