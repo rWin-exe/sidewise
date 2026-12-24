@@ -65,11 +65,13 @@ F1 shows all shortcuts inside the program.
 
 ## Use it with Git
 
-    git config --global diff.tool sidewise
-    git config --global difftool.sidewise.cmd 'sidewise "$LOCAL" "$REMOTE"'
-    git config --global merge.tool sidewise
-    git config --global mergetool.sidewise.cmd 'sidewise --merge "$LOCAL" "$BASE" "$REMOTE" --result "$MERGED"'
-    git config --global mergetool.sidewise.trustExitCode true
+```sh
+git config --global diff.tool sidewise
+git config --global difftool.sidewise.cmd 'sidewise "$LOCAL" "$REMOTE"'
+git config --global merge.tool sidewise
+git config --global mergetool.sidewise.cmd 'sidewise --merge "$LOCAL" "$BASE" "$REMOTE" --result "$MERGED"'
+git config --global mergetool.sidewise.trustExitCode true
+```
 
 On Windows enter these lines in Git Bash; the other command lines read the quotes in
 their own way.
@@ -92,7 +94,9 @@ tells how to install Sidewise with and without `root`, and what is special there
 
 ## Build it
 
-    cargo run --release -- LEFT RIGHT
+```sh
+cargo run --release -- LEFT RIGHT
+```
 
 needs Rust 1.95 or later. [CONTRIBUTING.md](CONTRIBUTING.md) tells what else it takes, how
 the code is arranged, and how to test it and publish a version.
