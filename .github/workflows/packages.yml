@@ -284,9 +284,48 @@ jobs:
       - uses: actions/upload-artifact@v6
         with: { name: "pictures-${{ runner.os }}", path: pictures, if-no-files-found: error }
 
+  # Most people install a new version over an older one. Installwerk does the same with the
+  # version before this one, repairs it, and tells what is left after it was removed.
+  check-upgrade:
+    needs: packages
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-latest, system: linux-x64 }
+          - { runner: windows-latest, system: windows-x64 }
+          - { runner: macos-latest, system: macos }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v7
+        with: { name: packages, path: packages }
+      - name: Get Installwerk and the installer of the version before
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SYSTEM: ${{ matrix.system }}
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          # Until its number is raised, the published version is this one.
+          before=$(gh api "repos/$GITHUB_REPOSITORY/releases" --jq "map(.tag_name | select(. != \"v$version\"))[0]")
+          gh release download "$before" --pattern "Sidewise-Setup-*-$SYSTEM.*" --dir before
+          gh release download --repo rWin-exe/installwerk --pattern "Installwerk-Portable-*-$SYSTEM.*" --dir archive
+          mkdir installwerk
+          case "$RUNNER_OS" in
+            Linux) tar -xzf archive/* -C installwerk ;;
+            # The one of Git, which comes first here, can't read ZIP archives.
+            Windows) "$SYSTEMROOT/System32/tar.exe" -xf archive/* -C installwerk ;;
+            macOS) ditto -x -k archive/* installwerk ;;
+          esac
+      - name: Try it
+        run: |
+          installwerk=$(find installwerk -type f \( -name installwerk -o -name installwerk.exe \))
+          "$installwerk" test packages/Sidewise-Setup-*-${{ matrix.system }}.* --from before/*
+
   release:
     if: github.event_name == 'workflow_dispatch'
-    needs: [tests, check-packages, check-freebsd, check-installer]
+    needs: [tests, check-packages, check-freebsd, check-installer, check-upgrade]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
