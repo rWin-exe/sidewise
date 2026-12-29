@@ -12,7 +12,8 @@ GitHub runs the tests on all four systems with every push. The installers and pa
 are made by [Installwerk](https://github.com/rWin-exe/installwerk). When something about
 them changes, GitHub builds them, installs Sidewise on each system in the table of the
 [README](README.md#install), starts it there and removes it again. For FreeBSD this
-happens in virtual machines.
+happens in virtual machines. On Linux, Windows and macOS it also installs Sidewise over
+the version before and looks whether anything is left behind.
 
 ## How the code is arranged
 
