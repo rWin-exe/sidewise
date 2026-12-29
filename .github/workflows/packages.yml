@@ -314,7 +314,9 @@ jobs:
           mkdir installwerk
           case "$RUNNER_OS" in
             Linux) tar -xzf archive/* -C installwerk ;;
-            *) unzip -q archive/* -d installwerk ;;
+            # The one of Git, which comes first here, can't read ZIP archives.
+            Windows) "$SYSTEMROOT/System32/tar.exe" -xf archive/* -C installwerk ;;
+            macOS) ditto -x -k archive/* installwerk ;;
           esac
       - name: Try it
         run: |
